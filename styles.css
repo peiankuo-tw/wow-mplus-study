@@ -508,7 +508,7 @@ body {
 
 .stat-row {
   display: grid;
-  grid-template-columns: 48px 1fr 48px;
+  grid-template-columns: 64px 1fr 48px;
   align-items: center;
   gap: 10px;
   font-size: 12.5px;

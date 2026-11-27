@@ -249,10 +249,10 @@
     const st = d.stats || { crit: 0, haste: 0, mastery: 0, vers: 0 };
     const maxStat = Math.max(st.crit || 0, st.haste || 0, st.mastery || 0, st.vers || 0, 1);
     const statList = [
-      { label: "全能", val: st.vers || 0, col: "#4ade80" },
+      { label: "致命一擊", val: st.crit || 0, col: "#fbbf24" },
       { label: "加速", val: st.haste || 0, col: "#3fc7eb" },
-      { label: "致命", val: st.crit || 0, col: "#fbbf24" },
-      { label: "精通", val: st.mastery || 0, col: "#a374ff" }
+      { label: "精通", val: st.mastery || 0, col: "#a374ff" },
+      { label: "臨機應變", val: st.vers || 0, col: "#4ade80" }
     ];
 
     const sortedDmg = [...d.breakdown].sort((a, b) => b[activeDmgMode] - a[activeDmgMode]);
@@ -296,6 +296,7 @@
               )
               .join("")}
           </div>
+          <div class="stat-note">第三屬性：迴避 ${st.avoidance || 0} · 汲取 ${st.leech || 0}</div>
         </div>
       </div>
 
@@ -321,7 +322,7 @@
                     <div class="bar-fill" style="width:${width.toFixed(1)}%;background:${d.color}"></div>
                   </div>
                   <div class="dmg-pct">${val.toFixed(1)}%</div>
-                  <div class="dmg-extra">爆擊 ${item.crit.toFixed(0)}% · 均 ${fmtK(item.avg)}</div>
+                  <div class="dmg-extra">致命 ${item.crit.toFixed(0)}% · 均 ${fmtK(item.avg)}</div>
                 </div>`;
               })
               .join("")}
