@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WoW 大秘境實戰學習誌｜+18 兇殺路三職業循環與占比教學</title>
+  <meta name="description" content="基於真實高層大秘境戰鬥紀錄（+18 兇殺路 Murder Row）的魔獸世界繁體中文 DPS 循環、爆發軸與傷害占比教學網站。" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <span class="brand-badge">WoW M+ STUDY</span>
+        <span class="brand-title">大秘境實戰學習誌</span>
+      </div>
+      <nav class="nav-links" aria-label="主要導覽">
+        <a href="#overview">戰況總覽</a>
+        <a href="#spec-deep-dive">三職業拆解</a>
+        <a href="#principles">高手共通心法</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero Banner -->
+    <section class="hero">
+      <div class="container">
+        <div class="hero-tag">真實 Combat Log 實戰教材 · Midnight 12.0</div>
+        <h1 class="hero-title">
+          <span class="gold">+18 兇殺路</span>
+          <span class="hero-sub">Murder Row · 三大 DPS 循環與傷害占比深度教學</span>
+        </h1>
+        <p class="hero-desc">
+          從真實限時紀錄（30:42，+3:18 限時，458.6 分）逐行拆解
+          <strong class="c-ret">懲戒聖騎士</strong>、
+          <strong class="c-arcane">秘法法師</strong> 與
+          <strong class="c-shadow">暗影牧師</strong> 的傷害結構、大小爆發軸對齊與實戰起手循環。
+        </p>
+
+        <div class="meta-grid" id="run-meta-grid"></div>
+      </div>
+    </section>
+
+    <!-- Overview Section -->
+    <section class="section" id="overview">
+      <div class="container">
+        <div class="section-head">
+          <h2>一、全場戰況總覽與分王對比</h2>
+          <p>先看整體數據輪廓，理解各專精在單體 Boss 與大波小怪的發力點差異。</p>
+        </div>
+
+        <div class="dps-cards-grid" id="overview-dps-cards"></div>
+
+        <div class="two-col-grid">
+          <div class="panel">
+            <div class="panel-header">
+              <h3>四隻 Boss 分王 DPS 比較</h3>
+              <span class="badge-muted">單位：DPS</span>
+            </div>
+            <div id="boss-compare-chart" class="boss-chart"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h3>全場嗜血與灌注調度</h3>
+              <span class="badge-muted">團隊協同</span>
+            </div>
+            <div id="lust-pi-panel"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Spec Deep Dive Section -->
+    <section class="section section-alt" id="spec-deep-dive">
+      <div class="container">
+        <div class="section-head">
+          <h2>二、三大 DPS 職業深度拆解</h2>
+          <p>點擊切換職業，可即時切換「全程 / Boss 單體 / 小怪 AoE」傷害占比與真實施法序列。</p>
+        </div>
+
+        <div class="spec-tabs" id="spec-tabs" role="tablist"></div>
+
+        <div id="spec-content" class="spec-content"></div>
+      </div>
+    </section>
+
+    <!-- Principles Section -->
+    <section class="section" id="principles">
+      <div class="container">
+        <div class="section-head">
+          <h2>三、三人共通的高手底層心法</h2>
+          <p>無論你玩哪個職業，這四個從高層 Log 驗證出的紀律都能立刻拉升你的實戰上限。</p>
+        </div>
+        <div class="principles-grid" id="principles-grid"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>WoW 大秘境實戰學習誌</strong> · 資料來源：2026/11/24 +18 兇殺路真實戰鬥紀錄解析
+      </div>
+      <div class="footer-note">
+        純靜態網站架構，可直接部署於 GitHub Pages 作為個人魔獸學習筆記庫。
+      </div>
+    </div>
+  </footer>
+
+  <script src="data/murder-row-18.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
