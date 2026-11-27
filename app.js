@@ -1,101 +1,168 @@
 (function () {
-  const data = window.WOW_STUDY_DATA;
-  if (!data) return;
+  const db = window.WOW_PORTAL_DB;
+  if (!db || !db.runs || !db.runs.length) return;
 
-  let activeSpecKey = data.specs[0].key;
+  let activeRunId = db.runs[0].id;
+  let activeDpsKey = "dps0";
   let activeDmgMode = "total"; // total | boss | trash
-  let activeRotMode = "st";    // st | aoe
+  let activeBossIdx = 0;
+  let showAllMode = true;
+  let currentTimeSec = 0;
+  let playTimer = null;
+  let visibleEnts = { boss: true, tank: true, heal: true, dps0: true, dps1: true, dps2: true };
 
-  const fmtNum = (n) => Math.round(n).toLocaleString("zh-TW");
+  // Support deep link hash like #run=fang-18&dps=dps0
+  function readHash() {
+    const h = window.location.hash.replace(/^#/, "");
+    const params = new URLSearchParams(h);
+    const rid = params.get("run");
+    const dk = params.get("dps");
+    if (rid && db.runs.some((r) => r.id === rid)) {
+      activeRunId = rid;
+      if (dk) activeDpsKey = dk;
+    }
+  }
+  readHash();
+
   const fmtM = (n) => (n / 1e6).toFixed(1) + "M";
   const fmtK = (n) => (n / 1e3).toFixed(1) + "k";
 
-  function loadChecks() {
-    try {
-      return JSON.parse(localStorage.getItem("wow_study_checks_v1") || "{}");
-    } catch {
-      return {};
+  function getRun() {
+    return db.runs.find((r) => r.id === activeRunId) || db.runs[0];
+  }
+
+  function stopPlay() {
+    if (playTimer) {
+      clearInterval(playTimer);
+      playTimer = null;
+      const btn = document.getElementById("pos-play-btn");
+      if (btn) btn.textContent = "▶ 播放走位";
     }
   }
 
-  function saveChecks(obj) {
-    try {
-      localStorage.setItem("wow_study_checks_v1", JSON.stringify(obj));
-    } catch {}
+  function selectRun(runId, dpsKey = "dps0", scrollTargetId = null) {
+    stopPlay();
+    activeRunId = runId;
+    const run = getRun();
+    activeDpsKey = run.dps.some((d) => d.key === dpsKey) ? dpsKey : (run.dps[0] ? run.dps[0].key : "dps0");
+    activeBossIdx = 0;
+    showAllMode = true;
+    currentTimeSec = 0;
+    visibleEnts = { boss: true, tank: true, heal: true, dps0: true, dps1: true, dps2: true };
+
+    renderDungeonHub();
+    renderActiveRun();
+    renderHallOfFame();
+
+    if (scrollTargetId) {
+      const el = document.getElementById(scrollTargetId);
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   }
 
-  function renderHeroMeta() {
-    const r = data.run;
-    const items = [
-      { label: "通關時間", val: r.clearTime },
-      { label: "剩餘時間", val: r.timeRemaining, cls: "ok" },
-      { label: "單場分數", val: r.score.toFixed(1) },
-      { label: "王戰總時長", val: `${Math.floor(r.bossDurationSec / 60)}m ${Math.round(r.bossDurationSec % 60)}s` },
-      { label: "記錄日期", val: r.date.split(" ")[0] }
-    ];
-    document.getElementById("run-meta-grid").innerHTML = items
-      .map(
-        (it) => `
-      <div class="meta-item">
-        <div class="meta-label">${it.label}</div>
-        <div class="meta-val ${it.cls || ""}">${it.val}</div>
-      </div>`
-      )
+  // ===== 1. Dungeon Hub Selector =====
+  function renderDungeonHub() {
+    const grid = document.getElementById("dungeon-hub-grid");
+    grid.innerHTML = db.runs
+      .map((r) => {
+        const isActive = r.id === activeRunId;
+        const dots = r.dps
+          .map(
+            (d) =>
+              `<span class="hub-dot" title="${d.player} (${d.classZh} ${fmtK(d.overallDps)})" style="background:${d.color}"></span>`
+          )
+          .join("");
+        const top = r.dps[0];
+        return `
+        <button type="button" class="dungeon-card ${isActive ? "active" : ""}" data-run="${r.id}">
+          <div class="dungeon-card-top">
+            <span class="key-pill">+${r.level}</span>
+            <span class="dungeon-score">${r.score.toFixed(1)} 分</span>
+          </div>
+          <div class="dungeon-name">${r.dungeon}</div>
+          <div class="dungeon-sub">${r.clearTime} · ${r.bosses.length} 王 · ${r.date.slice(5, 10)}</div>
+          <div class="dungeon-card-foot">
+            <div class="hub-dots">${dots}</div>
+            <span class="hub-top-dps" style="color:${top.color}">${top.player} ${fmtK(top.overallDps)}</span>
+          </div>
+        </button>`;
+      })
       .join("");
+
+    grid.querySelectorAll(".dungeon-card").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        selectRun(btn.dataset.run, "dps0", "run-overview");
+      });
+    });
   }
 
-  function renderOverviewCards() {
-    const container = document.getElementById("overview-dps-cards");
-    container.innerHTML = data.specs
+  // ===== 2. Active Run Overview =====
+  function renderActiveRun() {
+    const run = getRun();
+
+    // Banner
+    document.getElementById("active-run-banner").innerHTML = `
+      <div class="banner-left">
+        <span class="key-pill key-pill-lg">+${run.level}</span>
+        <div>
+          <div class="banner-title">${run.dungeon} <span class="banner-en">${run.dungeonEn}</span></div>
+          <div class="banner-sub">記錄時間：${run.date} · 限時通關 ${run.clearTime} · 王戰總計 ${Math.floor(run.bossDurSec / 60)}m ${Math.round(run.bossDurSec % 60)}s</div>
+        </div>
+      </div>
+      <div class="banner-score">
+        <div class="banner-score-num">${run.score.toFixed(1)}</div>
+        <div class="banner-score-lbl">單場分數</div>
+      </div>`;
+
+    // DPS Overview Cards
+    const cardsEl = document.getElementById("overview-dps-cards");
+    cardsEl.innerHTML = run.dps
       .map(
-        (s) => `
-      <article class="dps-card" style="--spec-color:${s.color}" data-spec="${s.key}">
+        (d) => `
+      <article class="dps-card ${d.key === activeDpsKey ? "selected" : ""}" style="--spec-color:${d.color}" data-dkey="${d.key}">
         <div class="dps-card-top">
           <div>
-            <div class="dps-player">${s.player}</div>
-            <div class="dps-spec-label">${s.classZh} · ${s.heroTalent.split(" ")[0]}</div>
+            <div class="dps-player">${d.player}</div>
+            <div class="dps-spec-label">${d.classZh} · ${d.heroTalent}</div>
           </div>
           <div class="dps-big">
-            <div class="dps-big-num">${fmtK(s.overallDps)}</div>
-            <div class="dps-big-sub">總傷 ${fmtM(s.totalDmg)}</div>
+            <div class="dps-big-num">${fmtK(d.overallDps)}</div>
+            <div class="dps-big-sub">總傷 ${fmtM(d.totalDmg)}</div>
           </div>
         </div>
         <div class="dps-mini-stats">
-          <div><span>Boss DPS</span><strong>${fmtK(s.bossDps)}</strong></div>
-          <div><span>王 / 小怪</span><strong>${s.bossPct}% / ${s.trashPct}%</strong></div>
-          <div><span>斷法 / 死亡</span><strong>${s.interrupts} / ${s.deaths}</strong></div>
+          <div><span>Boss DPS</span><strong>${fmtK(d.bossDps)}</strong></div>
+          <div><span>王 / 小怪</span><strong>${d.bossPct}% / ${d.trashPct}%</strong></div>
+          <div><span>斷法 / 死亡</span><strong>${d.interrupts} / ${d.deaths}</strong></div>
         </div>
       </article>`
       )
       .join("");
 
-    container.querySelectorAll(".dps-card").forEach((card) => {
-      card.addEventListener("click", () => {
-        activeSpecKey = card.dataset.spec;
+    cardsEl.querySelectorAll(".dps-card").forEach((c) => {
+      c.addEventListener("click", () => {
+        activeDpsKey = c.dataset.dkey;
         renderSpecTabs();
         renderSpecContent();
         document.getElementById("spec-deep-dive").scrollIntoView({ behavior: "smooth" });
       });
     });
-  }
 
-  function renderBossCompare() {
-    const maxDps = Math.max(
-      ...data.run.bosses.flatMap((b) => Object.values(b.dps))
-    );
-    const specMap = Object.fromEntries(data.specs.map((s) => [s.key, s]));
-    const html = data.run.bosses
-      .map((b) => {
-        const bars = ["ret", "arcane", "shadow"]
-          .map((k) => {
-            const s = specMap[k];
-            const val = b.dps[k];
-            const pct = Math.max(6, (val / maxDps) * 100);
+    // Boss Compare Chart
+    const allBossDps = run.bosses.flatMap((b) => Object.values(b.dps));
+    const maxDps = Math.max(...allBossDps, 1);
+    const shortLabels = ["一王", "二王", "三王", "尾王"];
+    document.getElementById("boss-compare-chart").innerHTML = run.bosses
+      .map((b, i) => {
+        const bars = run.dps
+          .map((d) => {
+            const val = b.dps[d.key] || 0;
+            const pct = Math.max(5, (val / maxDps) * 100);
             return `
             <div class="boss-bar-line">
-              <span style="color:${s.color};font-weight:700">${s.player}</span>
+              <span style="color:${d.color};font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${d.player}</span>
               <div class="bar-track">
-                <div class="bar-fill" style="width:${pct.toFixed(1)}%;background:${s.color}"></div>
+                <div class="bar-fill" style="width:${pct.toFixed(1)}%;background:${d.color}"></div>
               </div>
               <span class="mono-right">${fmtK(val)}</span>
             </div>`;
@@ -104,59 +171,70 @@
         return `
         <div class="boss-row">
           <div class="boss-row-head">
-            <div>${b.short} · ${b.name}</div>
-            <span>${b.dur.toFixed(0)}s</span>
+            <div>${shortLabels[i] || `Boss ${i + 1}`} · ${b.name}</div>
+            <span>${Math.round(b.dur)}s</span>
           </div>
           <div class="boss-bars">${bars}</div>
         </div>`;
       })
       .join("");
-    document.getElementById("boss-compare-chart").innerHTML = html;
-  }
 
-  function renderLustAndPI() {
-    const lustHtml = data.run.bloodlustTimes
-      .map(
-        (l) => `
-      <div class="timeline-item">
-        <span class="time-pill">${l.time}</span>
-        <div><strong>時間扭曲（嗜血）</strong> — ${l.label}</div>
-      </div>`
-      )
+    // Bloodlust & Roster
+    const lustHtml = run.lusts.length
+      ? run.lusts
+          .map(
+            (l) => `
+          <div class="timeline-item">
+            <span class="time-pill">${l.time}</span>
+            <div><strong>${l.spell}</strong> — ${l.label}</div>
+          </div>`
+          )
+          .join("")
+      : `<div class="timeline-item">本場未偵測到嗜血施放紀錄</div>`;
+
+    const rosterOrder = ["tank", "heal", "dps0", "dps1", "dps2"];
+    const rosterChips = rosterOrder
+      .filter((k) => run.entities[k])
+      .map((k) => {
+        const e = run.entities[k];
+        return `<span class="roster-chip"><span class="legend-swatch" style="background:${e.color}"></span><strong style="color:${e.color}">${e.name}</strong> <span style="color:#98a2b3">(${e.role}·${e.classZh})</span></span>`;
+      })
       .join("");
 
-    const pi = data.run.piSummary;
-    document.getElementById("lust-pi-panel").innerHTML = `
+    document.getElementById("lust-roster-panel").innerHTML = `
       <div class="timeline-list">${lustHtml}</div>
       <div class="pi-box">
-        <strong>注入能量（PI）動態分配：共 ${pi.total} 次</strong><br/>
-        給秘法法師 <strong>${pi.toArcane} 次</strong> · 給懲戒聖騎士 <strong>${pi.toRet} 次</strong><br/>
-        <span style="color:#b8c0d0;font-size:12.8px">${pi.note}</span>
+        <strong>本場 5 人陣容（官方職業色）</strong>
+        <div class="roster-chips-wrap">${rosterChips}</div>
       </div>`;
+
+    document.getElementById("spec-section-title").textContent = `二、+${run.level} ${run.dungeon} — 三位 DPS 深度拆解`;
+    document.getElementById("pos-section-title").textContent = `三、+${run.level} ${run.dungeon} — Boss 戰 2D 站位與距離分析`;
+
+    renderSpecTabs();
+    renderSpecContent();
+    renderBossTabs();
+    renderPositioning();
   }
 
+  // ===== 3. Spec Deep Dive =====
   function renderSpecTabs() {
+    const run = getRun();
     const tabsEl = document.getElementById("spec-tabs");
-    tabsEl.innerHTML = data.specs
+    tabsEl.innerHTML = run.dps
       .map(
-        (s) => `
-      <button
-        type="button"
-        class="spec-tab-btn ${s.key === activeSpecKey ? "active" : ""}"
-        style="--tab-color:${s.color};--tab-bg:${s.accentBg}"
-        data-spec="${s.key}"
-        role="tab"
-        aria-selected="${s.key === activeSpecKey}"
-      >
+        (d) => `
+      <button type="button" class="spec-tab-btn ${d.key === activeDpsKey ? "active" : ""}"
+        style="--tab-color:${d.color};--tab-bg:${hexToRgba(d.color, 0.14)}" data-dkey="${d.key}" role="tab">
         <span class="tab-dot"></span>
-        <span>${s.player} · ${s.classZh}</span>
+        <span>${d.player} · ${d.classZh} (${fmtK(d.overallDps)})</span>
       </button>`
       )
       .join("");
 
-    tabsEl.querySelectorAll(".spec-tab-btn").forEach((btn) => {
+    tabsEl.querySelectorAll("button").forEach((btn) => {
       btn.addEventListener("click", () => {
-        activeSpecKey = btn.dataset.spec;
+        activeDpsKey = btn.dataset.dkey;
         renderSpecTabs();
         renderSpecContent();
       });
@@ -164,53 +242,67 @@
   }
 
   function renderSpecContent() {
-    const s = data.specs.find((x) => x.key === activeSpecKey);
-    const maxStat = Math.max(s.stats.crit, s.stats.haste, s.stats.mastery, s.stats.vers);
+    const run = getRun();
+    const d = run.dps.find((x) => x.key === activeDpsKey) || run.dps[0];
+    if (!d) return;
+
+    const st = d.stats || { crit: 0, haste: 0, mastery: 0, vers: 0 };
+    const maxStat = Math.max(st.crit || 0, st.haste || 0, st.mastery || 0, st.vers || 0, 1);
     const statList = [
-      { label: "全能", val: s.stats.vers, col: "#4ade80" },
-      { label: "加速", val: s.stats.haste, col: "#3fc7eb" },
-      { label: "致命", val: s.stats.crit, col: "#fbbf24" },
-      { label: "精通", val: s.stats.mastery, col: "#a374ff" }
+      { label: "全能", val: st.vers || 0, col: "#4ade80" },
+      { label: "加速", val: st.haste || 0, col: "#3fc7eb" },
+      { label: "致命", val: st.crit || 0, col: "#fbbf24" },
+      { label: "精通", val: st.mastery || 0, col: "#a374ff" }
     ];
 
-    const sortedDmg = [...s.damageBreakdown].sort(
-      (a, b) => b[activeDmgMode] - a[activeDmgMode]
-    );
-    const maxDmgPct = Math.max(...sortedDmg.map((d) => d[activeDmgMode]), 1);
+    const sortedDmg = [...d.breakdown].sort((a, b) => b[activeDmgMode] - a[activeDmgMode]);
+    const maxPct = Math.max(...sortedDmg.map((x) => x[activeDmgMode]), 1);
 
-    const rot = s.rotations[activeRotMode];
-    const checks = loadChecks();
+    // Auto-generated concise tactical takeaways from real numbers
+    const top1 = d.breakdown[0];
+    const topBoss = [...d.breakdown].sort((a, b) => b.boss - a.boss)[0];
+    const topTrash = [...d.breakdown].sort((a, b) => b.trash - a.trash)[0];
+    const autoTips = [
+      top1 ? `全程最大傷來源為「${top1.name}」（${top1.total}%），單體 Boss 戰核心則為「${topBoss.name}」（${topBoss.boss}%），小怪 AoE 主力為「${topTrash.name}」（${topTrash.trash}%）。` : "",
+      `本場總傷 ${fmtM(d.totalDmg)}（全程 ${fmtK(d.overallDps)} DPS，Boss 戰 ${fmtK(d.bossDps)} DPS），貢獻 ${d.interrupts} 次有效斷法、陣亡 ${d.deaths} 次。`,
+      `副屬性偏向：${[...statList].sort((a, b) => b.val - a.val).map((x) => `${x.label} ${x.val}`).join(" > ")}。`
+    ].filter(Boolean);
 
-    const html = `
-      <div class="spec-hero" style="--spec-color:${s.color}">
+    const contentEl = document.getElementById("spec-content");
+    contentEl.innerHTML = `
+      <div class="spec-hero" style="--spec-color:${d.color}">
         <div>
-          <h3>${s.player} — ${s.classZh}</h3>
-          <div class="spec-hero-sub">${s.heroTalent} · 裝等 ${s.ilvl} · M+ 分數 ${s.score} · ${s.realm}</div>
-          <p class="spec-summary-text">${s.summary}</p>
+          <h3>${d.player} — ${d.classZh}</h3>
+          <div class="spec-hero-sub">${d.heroTalent} · +${run.level} ${run.dungeon} · 全程 ${fmtK(d.overallDps)} DPS · Boss ${d.bossPct}% / 小怪 ${d.trashPct}%</div>
+          <ul class="tips-list" style="margin-bottom:10px">
+            ${autoTips.map((t) => `<li>${t}</li>`).join("")}
+          </ul>
+          <div class="cast-pill-list">
+            ${d.topCasts.map((c) => `<span class="cast-pill">${c.name} ${c.count}次 (${c.cpm}/m)</span>`).join("")}
+          </div>
         </div>
         <div>
           <div class="stat-bars">
             ${statList
               .map(
-                (st) => `
+                (s) => `
               <div class="stat-row">
-                <span>${st.label}</span>
+                <span>${s.label}</span>
                 <div class="bar-track">
-                  <div class="bar-fill" style="width:${((st.val / maxStat) * 100).toFixed(1)}%;background:${st.col}"></div>
+                  <div class="bar-fill" style="width:${((s.val / maxStat) * 100).toFixed(1)}%;background:${s.col}"></div>
                 </div>
-                <span class="mono-right">${st.val}</span>
+                <span class="mono-right">${s.val}</span>
               </div>`
               )
               .join("")}
           </div>
-          <div class="stat-note">${s.statNote}</div>
         </div>
       </div>
 
       <div class="two-col-grid">
         <div class="panel">
           <div class="panel-header">
-            <h3>傷害占比明細</h3>
+            <h3>核心傷害占比明細</h3>
             <div class="pill-toggle" id="dmg-mode-toggle">
               <button type="button" data-mode="total" class="${activeDmgMode === "total" ? "active" : ""}">全程</button>
               <button type="button" data-mode="boss" class="${activeDmgMode === "boss" ? "active" : ""}">Boss 單體</button>
@@ -219,17 +311,17 @@
           </div>
           <div class="dmg-table">
             ${sortedDmg
-              .map((d) => {
-                const val = d[activeDmgMode];
-                const width = Math.max(3, (val / maxDmgPct) * 100);
+              .map((item) => {
+                const val = item[activeDmgMode];
+                const width = Math.max(3, (val / maxPct) * 100);
                 return `
                 <div class="dmg-row">
-                  <div class="dmg-name" title="${d.name}">${d.name}</div>
+                  <div class="dmg-name" title="${item.name}">${item.name}</div>
                   <div class="bar-track">
-                    <div class="bar-fill" style="width:${width.toFixed(1)}%;background:${s.color}"></div>
+                    <div class="bar-fill" style="width:${width.toFixed(1)}%;background:${d.color}"></div>
                   </div>
                   <div class="dmg-pct">${val.toFixed(1)}%</div>
-                  <div class="dmg-extra">爆擊 ${d.crit.toFixed(0)}% · 均 ${fmtK(d.avg)}</div>
+                  <div class="dmg-extra">爆擊 ${item.crit.toFixed(0)}% · 均 ${fmtK(item.avg)}</div>
                 </div>`;
               })
               .join("")}
@@ -238,88 +330,27 @@
 
         <div class="panel">
           <div class="panel-header">
-            <h3>爆發軸與冷卻對齊</h3>
-            <span class="badge-muted">藥水：${s.potionName} × ${s.potions}</span>
+            <h3>一王實戰起手序列（${d.openerBoss}）</h3>
+            <span class="badge-muted">前 24 秒真實施法</span>
           </div>
-          <div class="cd-list">
-            ${s.cdAlignment
-              .map(
-                (c) => `
-              <div class="cd-item">
-                <div class="cd-item-top">
-                  <span class="cd-name">${c.name}（${c.casts} 次）</span>
-                  <span class="cd-ratio">${c.ratio}</span>
-                </div>
-                <div class="cd-note">${c.note}</div>
-              </div>`
-              )
-              .join("")}
-          </div>
-
-          <div class="panel-header" style="margin-top:6px;margin-bottom:10px">
-            <h3 style="font-size:15px">關鍵 Buff 覆蓋率</h3>
-          </div>
-          <div class="buff-grid">
-            ${s.buffUptimes
-              .map(
-                (b) => `
-              <div class="buff-chip">
-                <span>${b.name}</span>
-                <strong>${b.pct.toFixed(1)}%</strong>
-              </div>`
-              )
-              .join("")}
+          <div class="cast-flow">
+            ${
+              d.opener.length
+                ? d.opener
+                    .map(
+                      (st, idx) => `
+                    <div class="cast-step ${idx < 4 ? "burst" : ""}">
+                      <span class="cast-time">${st.t}</span>
+                      <span class="cast-skill">${st.skill}</span>
+                    </div>
+                    ${idx < d.opener.length - 1 ? '<span class="cast-arrow">→</span>' : ""}`
+                    )
+                    .join("")
+                : `<div style="color:#98a2b3">此王起手紀錄不足</div>`
+            }
           </div>
         </div>
-      </div>
-
-      <div class="panel rotation-panel">
-        <div class="panel-header">
-          <h3>${rot.title}</h3>
-          <div class="pill-toggle" id="rot-mode-toggle">
-            <button type="button" data-rot="st" class="${activeRotMode === "st" ? "active" : ""}">單體王戰起手</button>
-            <button type="button" data-rot="aoe" class="${activeRotMode === "aoe" ? "active" : ""}">大波小怪 AoE</button>
-          </div>
-        </div>
-
-        <div class="cast-flow">
-          ${rot.steps
-            .map(
-              (st, idx) => `
-            <div class="cast-step ${st.type}">
-              <span class="cast-time">${st.t}</span>
-              <span class="cast-skill">${st.skill}</span>
-            </div>
-            ${idx < rot.steps.length - 1 ? '<span class="cast-arrow">→</span>' : ""}`
-            )
-            .join("")}
-        </div>
-
-        <ul class="tips-list">
-          ${rot.tips.map((t) => `<li>${t}</li>`).join("")}
-        </ul>
-
-        <div class="panel-header" style="margin-bottom:10px">
-          <h3 style="font-size:15.5px">自我練習檢核清單（會自動儲存在瀏覽器）</h3>
-        </div>
-        <div class="checklist">
-          ${s.checklist
-            .map((item, idx) => {
-              const cid = `${s.key}_${idx}`;
-              const isDone = !!checks[cid];
-              return `
-              <label class="check-item ${isDone ? "done" : ""}">
-                <input type="checkbox" data-cid="${cid}" ${isDone ? "checked" : ""} />
-                <span>${item}</span>
-              </label>`;
-            })
-            .join("")}
-        </div>
-      </div>
-    `;
-
-    const contentEl = document.getElementById("spec-content");
-    contentEl.innerHTML = html;
+      </div>`;
 
     contentEl.querySelectorAll("#dmg-mode-toggle button").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -327,26 +358,288 @@
         renderSpecContent();
       });
     });
+  }
 
-    contentEl.querySelectorAll("#rot-mode-toggle button").forEach((btn) => {
+  // ===== 4. Boss 2D Positioning Analysis =====
+  const svgEl = document.getElementById("pos-svg");
+  const scrubber = document.getElementById("pos-scrubber");
+  const secText = document.getElementById("pos-sec-text");
+  const timeLabel = document.getElementById("pos-time-label");
+  const playBtn = document.getElementById("pos-play-btn");
+  const allBtn = document.getElementById("pos-all-btn");
+
+  function getPtAtTime(track, t) {
+    if (!track || !track.length) return null;
+    let best = track[0];
+    for (let i = 0; i < track.length; i++) {
+      if (track[i][0] <= t) best = track[i];
+      else break;
+    }
+    return best;
+  }
+
+  function renderBossTabs() {
+    const run = getRun();
+    const shortNames = ["一王", "二王", "三王", "尾王"];
+    const el = document.getElementById("pos-boss-tabs");
+    el.innerHTML = run.bosses
+      .map(
+        (b, idx) => `
+      <button type="button" class="spec-tab-btn ${idx === activeBossIdx ? "active" : ""}"
+        style="--tab-color:#e2b765;--tab-bg:rgba(226,183,101,0.14)" data-bidx="${idx}">
+        <span>${shortNames[idx] || `Boss ${idx + 1}`} · ${b.name} (${Math.round(b.dur)}s)</span>
+      </button>`
+      )
+      .join("");
+    el.querySelectorAll("button").forEach((btn) => {
       btn.addEventListener("click", () => {
-        activeRotMode = btn.dataset.rot;
-        renderSpecContent();
+        stopPlay();
+        activeBossIdx = Number(btn.dataset.bidx);
+        showAllMode = true;
+        currentTimeSec = 0;
+        renderBossTabs();
+        renderPositioning();
       });
     });
+  }
 
-    contentEl.querySelectorAll(".check-item input").forEach((cb) => {
-      cb.addEventListener("change", () => {
-        const cur = loadChecks();
-        cur[cb.dataset.cid] = cb.checked;
-        saveChecks(cur);
-        cb.closest(".check-item").classList.toggle("done", cb.checked);
+  function renderLegend() {
+    const run = getRun();
+    const order = ["boss", "tank", "heal", "dps0", "dps1", "dps2"].filter((k) => run.entities[k]);
+    document.getElementById("pos-legend").innerHTML = order
+      .map((k) => {
+        const e = run.entities[k];
+        return `
+        <button type="button" class="legend-chip ${visibleEnts[k] ? "" : "off"}" data-ek="${k}">
+          <span class="legend-swatch" style="background:${e.color}"></span>
+          <span style="color:${e.color};font-weight:700">${e.name}</span>
+          <span style="color:#98a2b3;font-size:11px">(${e.role})</span>
+        </button>`;
+      })
+      .join("");
+
+    document.querySelectorAll("#pos-legend .legend-chip").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const k = btn.dataset.ek;
+        visibleEnts[k] = !visibleEnts[k];
+        renderLegend();
+        drawMap();
+      });
+    });
+  }
+
+  function drawMap() {
+    const run = getRun();
+    const b = run.bosses[activeBossIdx];
+    if (!b) return;
+    const [minX, maxX, minY, maxY] = b.bounds;
+    const W = 600, H = 440, PAD = 44;
+    const spanX = Math.max(10, maxX - minX);
+    const spanY = Math.max(10, maxY - minY);
+    const scale = Math.min((W - PAD * 2) / spanX, (H - PAD * 2) / spanY);
+    const offX = (W - spanX * scale) / 2;
+    const offY = (H - spanY * scale) / 2;
+
+    const toX = (x) => offX + (x - minX) * scale;
+    const toY = (y) => H - (offY + (y - minY) * scale);
+
+    let parts = [];
+    const gridStepPx = 10 * scale;
+    if (gridStepPx >= 18) {
+      for (let gx = offX % gridStepPx; gx < W; gx += gridStepPx) {
+        parts.push(`<line x1="${gx.toFixed(1)}" y1="0" x2="${gx.toFixed(1)}" y2="${H}" stroke="rgba(255,255,255,0.04)" stroke-width="1"/>`);
+      }
+      for (let gy = offY % gridStepPx; gy < H; gy += gridStepPx) {
+        parts.push(`<line x1="0" y1="${gy.toFixed(1)}" x2="${W}" y2="${gy.toFixed(1)}" stroke="rgba(255,255,255,0.04)" stroke-width="1"/>`);
+      }
+    }
+
+    const barPx = 10 * scale;
+    parts.push(`<line x1="18" y1="${H - 18}" x2="${(18 + barPx).toFixed(1)}" y2="${H - 18}" stroke="#e2b765" stroke-width="2"/>`);
+    parts.push(`<text x="${(24 + barPx).toFixed(1)}" y="${H - 14}" fill="#98a2b3" font-size="11" font-family="JetBrains Mono, monospace">10 碼</text>`);
+
+    const drawOrder = ["tank", "heal", "dps0", "dps1", "dps2", "boss"].filter((k) => run.entities[k]);
+    drawOrder.forEach((k) => {
+      if (!visibleEnts[k]) return;
+      const track = b.tracks[k];
+      if (!track || !track.length) return;
+      const e = run.entities[k];
+
+      if (showAllMode) {
+        const ptsStr = track.map((p) => `${toX(p[1]).toFixed(1)},${toY(p[2]).toFixed(1)}`).join(" ");
+        parts.push(`<polyline fill="none" stroke="${e.color}" stroke-opacity="${k === "boss" ? 0.55 : 0.35}" stroke-width="${k === "boss" ? 2.5 : 1.6}" ${k === "boss" ? 'stroke-dasharray="5 4"' : ""} points="${ptsStr}"/>`);
+        track.forEach((p, idx) => {
+          const cx = toX(p[1]).toFixed(1);
+          const cy = toY(p[2]).toFixed(1);
+          const isEnd = idx === track.length - 1;
+          parts.push(`<circle cx="${cx}" cy="${cy}" r="${isEnd ? 5.2 : 2.6}" fill="${e.color}" fill-opacity="${isEnd ? 0.95 : 0.6}"/>`);
+        });
+        const avgX = track.reduce((s, p) => s + p[1], 0) / track.length;
+        const avgY = track.reduce((s, p) => s + p[2], 0) / track.length;
+        parts.push(`<text x="${(toX(avgX) + 7).toFixed(1)}" y="${(toY(avgY) - 6).toFixed(1)}" fill="${e.color}" font-size="11.5" font-weight="700" stroke="#0b0e14" stroke-width="3" paint-order="stroke">${e.name}</text>`);
+      } else {
+        const trail = track.filter((p) => p[0] <= currentTimeSec && p[0] >= currentTimeSec - 24);
+        if (trail.length > 1) {
+          const ptsStr = trail.map((p) => `${toX(p[1]).toFixed(1)},${toY(p[2]).toFixed(1)}`).join(" ");
+          parts.push(`<polyline fill="none" stroke="${e.color}" stroke-opacity="0.55" stroke-width="2" points="${ptsStr}"/>`);
+        }
+        const cur = getPtAtTime(track, currentTimeSec);
+        if (cur) {
+          const cx = toX(cur[1]).toFixed(1);
+          const cy = toY(cur[2]).toFixed(1);
+          if (k === "boss") {
+            parts.push(`<polygon points="${cx},${Number(cy)-9} ${Number(cx)+9},${cy} ${cx},${Number(cy)+9} ${Number(cx)-9},${cy}" fill="${e.color}" stroke="#0b0e14" stroke-width="2"/>`);
+          } else {
+            parts.push(`<circle cx="${cx}" cy="${cy}" r="6.5" fill="${e.color}" stroke="#0b0e14" stroke-width="2"/>`);
+          }
+          parts.push(`<text x="${(Number(cx) + 9).toFixed(1)}" y="${(Number(cy) + 4).toFixed(1)}" fill="${e.color}" font-size="11.5" font-weight="700" stroke="#0b0e14" stroke-width="3" paint-order="stroke">${e.name}</text>`);
+        }
+      }
+    });
+
+    svgEl.innerHTML = parts.join("");
+    allBtn.classList.toggle("active", showAllMode);
+    timeLabel.textContent = showAllMode ? "全程軌跡" : `時間點 ${currentTimeSec}s / ${Math.round(b.dur)}s`;
+    secText.textContent = showAllMode ? "全程" : `${currentTimeSec}s`;
+  }
+
+  function renderPositioning() {
+    const run = getRun();
+    const b = run.bosses[activeBossIdx];
+    if (!b) return;
+    document.getElementById("pos-map-title").textContent = `${b.name} — 真實 2D 站位分布`;
+    scrubber.max = Math.max(2, Math.floor(b.dur));
+    scrubber.value = showAllMode ? 0 : currentTimeSec;
+
+    const order = ["dps0", "dps1", "dps2", "tank", "heal"].filter((k) => run.entities[k] && b.metrics[k]);
+    const rows = order
+      .map((k) => {
+        const e = run.entities[k];
+        const m = b.metrics[k];
+        return `
+        <tr>
+          <td><strong style="color:${e.color}">${e.name}</strong> <span style="color:#98a2b3;font-size:11px">(${e.role})</span></td>
+          <td class="num">${m.avgBossDist !== null ? m.avgBossDist.toFixed(1) : "—"}</td>
+          <td class="num">${m.avgTankDist !== null ? m.avgTankDist.toFixed(1) : "—"}</td>
+          <td class="num">${m.movePerMin.toFixed(1)}</td>
+          <td class="num">${m.spreadRadius.toFixed(1)}</td>
+        </tr>`;
+      })
+      .join("");
+
+    document.getElementById("pos-metrics-table").innerHTML = `
+      <table class="pos-table">
+        <thead>
+          <tr>
+            <th>玩家</th>
+            <th class="num">距王(碼)</th>
+            <th class="num">距坦(碼)</th>
+            <th class="num">移動/分</th>
+            <th class="num">活動半徑</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>`;
+
+    // Generate data-driven positioning insights for this boss
+    const spanX = Math.round(b.bounds[1] - b.bounds[0]);
+    const spanY = Math.round(b.bounds[3] - b.bounds[2]);
+    const dpsKeys = ["dps0", "dps1", "dps2"].filter((k) => b.metrics[k]);
+    const calmest = [...dpsKeys].sort((a, c) => b.metrics[a].movePerMin - b.metrics[c].movePerMin)[0];
+    const farthest = [...dpsKeys]
+      .filter((k) => b.metrics[k].avgBossDist !== null)
+      .sort((a, c) => b.metrics[c].avgBossDist - b.metrics[a].avgBossDist)[0];
+
+    const tips = [
+      `本王實戰交戰區域約 ${spanX} × ${spanY} 碼（時長 ${Math.round(b.dur)} 秒），${Math.max(spanX, spanY) > 75 ? "屬於大範圍轉場戰，跟緊大團走位最關鍵。" : "屬於中小型場地交戰，保持清晰近遠分層與地板空間即可。"}`,
+      calmest ? `最省走位 DPS：${run.entities[calmest].name}（每分鐘僅移動 ${b.metrics[calmest].movePerMin} 碼，活動半徑 ${b.metrics[calmest].spreadRadius} 碼），有效降低讀條與輸出損耗。` : "",
+      farthest ? `站位最遠 DPS：${run.entities[farthest].name}（平均距王 ${b.metrics[farthest].avgBossDist} 碼、距坦 ${b.metrics[farthest].avgTankDist ?? "—"} 碼），拉開角度避免與近戰重疊吃技能。` : ""
+    ].filter(Boolean);
+
+    document.getElementById("pos-tips-list").innerHTML = tips.map((t) => `<li>${t}</li>`).join("");
+    renderLegend();
+    drawMap();
+  }
+
+  scrubber.addEventListener("input", () => {
+    stopPlay();
+    showAllMode = false;
+    currentTimeSec = Number(scrubber.value);
+    drawMap();
+  });
+
+  allBtn.addEventListener("click", () => {
+    stopPlay();
+    showAllMode = true;
+    scrubber.value = 0;
+    drawMap();
+  });
+
+  playBtn.addEventListener("click", () => {
+    if (playTimer) {
+      stopPlay();
+      return;
+    }
+    const b = getRun().bosses[activeBossIdx];
+    if (!b) return;
+    if (showAllMode || currentTimeSec >= Math.floor(b.dur)) currentTimeSec = 0;
+    showAllMode = false;
+    playBtn.textContent = "⏸ 暫停";
+    playTimer = setInterval(() => {
+      currentTimeSec += 2;
+      if (currentTimeSec > Math.floor(b.dur)) {
+        stopPlay();
+        return;
+      }
+      scrubber.value = currentTimeSec;
+      drawMap();
+    }, 220);
+  });
+
+  // ===== 5. Hall of Fame (Click -> Jump Back to Run & Spec!) =====
+  function renderHallOfFame() {
+    const grid = document.getElementById("hall-of-fame-grid");
+    grid.innerHTML = db.hallOfFame
+      .map((h) => {
+        const isCurrent = h.runId === activeRunId && h.dpsKey === activeDpsKey;
+        return `
+        <article class="standout-card ${isCurrent ? "active" : ""}"
+          style="--s-color:${h.color};--s-bg:${hexToRgba(h.color, 0.13)}"
+          data-run="${h.runId}" data-dps="${h.dpsKey}">
+          <div class="standout-top">
+            <div>
+              <div class="standout-name">${h.player}</div>
+              <div class="standout-meta">${h.classZh} · ${h.heroTalent}</div>
+            </div>
+            <div class="standout-dps">
+              ${fmtK(h.overallDps)}
+              <div class="standout-meta">總傷 ${fmtM(h.totalDmg)}</div>
+            </div>
+          </div>
+          <div class="standout-highlight">核心大傷：${h.topSpell}（${h.topSpellPct}%）· Boss ${h.bossPct}%</div>
+          <div class="standout-foot">
+            <div class="standout-tags">
+              <span class="standout-tag">${h.dungeon}</span>
+              <span class="standout-tag">死 ${h.deaths} / 斷 ${h.interrupts}</span>
+            </div>
+            <span class="jump-cta">進副本看表現 ↗</span>
+          </div>
+        </article>`;
+      })
+      .join("");
+
+    grid.querySelectorAll(".standout-card").forEach((card) => {
+      card.addEventListener("click", () => {
+        const rid = card.dataset.run;
+        const dk = card.dataset.dps;
+        history.replaceState(null, "", `#run=${rid}&dps=${dk}`);
+        selectRun(rid, dk, "spec-deep-dive");
       });
     });
   }
 
   function renderPrinciples() {
-    document.getElementById("principles-grid").innerHTML = data.corePrinciples
+    document.getElementById("principles-grid").innerHTML = db.corePrinciples
       .map(
         (p) => `
       <div class="principle-card">
@@ -358,409 +651,16 @@
       .join("");
   }
 
-  renderHeroMeta();
-  renderOverviewCards();
-  renderBossCompare();
-  renderLustAndPI();
-  renderSpecTabs();
-  renderSpecContent();
+  function hexToRgba(hex, alpha) {
+    const clean = hex.replace("#", "");
+    const r = parseInt(clean.slice(0, 2), 16) || 255;
+    const g = parseInt(clean.slice(2, 4), 16) || 255;
+    const b = parseInt(clean.slice(4, 6), 16) || 255;
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+
+  renderDungeonHub();
+  renderActiveRun();
+  renderHallOfFame();
   renderPrinciples();
-
-  // ===== Boss 2D Positioning Analysis =====
-  const posData = window.WOW_POSITIONS_DATA;
-  if (posData && posData.bosses && posData.bosses.length) {
-    let activeBossIdx = 1; // Default to Boss 2 (classic melee vs ranged split!)
-    let showAllMode = true;
-    let currentTimeSec = 0;
-    let playTimer = null;
-    const visibleEnts = { dk: true, monk: true, ret: true, arcane: true, shadow: true, boss: true };
-
-    const bossTabsEl = document.getElementById("pos-boss-tabs");
-    const svgEl = document.getElementById("pos-svg");
-    const scrubber = document.getElementById("pos-scrubber");
-    const secText = document.getElementById("pos-sec-text");
-    const timeLabel = document.getElementById("pos-time-label");
-    const playBtn = document.getElementById("pos-play-btn");
-    const allBtn = document.getElementById("pos-all-btn");
-
-    function stopPlay() {
-      if (playTimer) {
-        clearInterval(playTimer);
-        playTimer = null;
-        playBtn.textContent = "▶ 播放走位";
-      }
-    }
-
-    function getPtAtTime(track, t) {
-      if (!track || !track.length) return null;
-      let best = track[0];
-      for (let i = 0; i < track.length; i++) {
-        if (track[i][0] <= t) best = track[i];
-        else break;
-      }
-      return best;
-    }
-
-    function renderBossTabs() {
-      const shortNames = ["一王", "二王", "三王", "尾王"];
-      bossTabsEl.innerHTML = posData.bosses
-        .map(
-          (b, idx) => `
-        <button type="button" class="spec-tab-btn ${idx === activeBossIdx ? "active" : ""}"
-          style="--tab-color:#e2b765;--tab-bg:rgba(226,183,101,0.14)" data-bidx="${idx}">
-          <span>${shortNames[idx] || "Boss"} · ${b.name} (${Math.round(b.dur)}s)</span>
-        </button>`
-        )
-        .join("");
-      bossTabsEl.querySelectorAll("button").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          stopPlay();
-          activeBossIdx = Number(btn.dataset.bidx);
-          showAllMode = true;
-          currentTimeSec = 0;
-          renderBossTabs();
-          renderPositioning();
-        });
-      });
-    }
-
-    function renderLegend() {
-      const order = ["boss", "dk", "monk", "ret", "arcane", "shadow"];
-      document.getElementById("pos-legend").innerHTML = order
-        .map((k) => {
-          const e = posData.entities[k];
-          return `
-          <button type="button" class="legend-chip ${visibleEnts[k] ? "" : "off"}" data-ek="${k}">
-            <span class="legend-swatch" style="background:${e.color}"></span>
-            <span style="color:${e.color};font-weight:700">${e.name}</span>
-            <span style="color:#98a2b3;font-size:11px">(${e.role})</span>
-          </button>`;
-        })
-        .join("");
-
-      document.querySelectorAll("#pos-legend .legend-chip").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const k = btn.dataset.ek;
-          visibleEnts[k] = !visibleEnts[k];
-          renderLegend();
-          drawMap();
-        });
-      });
-    }
-
-    function drawMap() {
-      const b = posData.bosses[activeBossIdx];
-      const [minX, maxX, minY, maxY] = b.bounds;
-      const W = 600, H = 440, PAD = 42;
-      const spanX = Math.max(10, maxX - minX);
-      const spanY = Math.max(10, maxY - minY);
-      const scale = Math.min((W - PAD * 2) / spanX, (H - PAD * 2) / spanY);
-      const offX = (W - spanX * scale) / 2;
-      const offY = (H - spanY * scale) / 2;
-
-      const toX = (x) => offX + (x - minX) * scale;
-      const toY = (y) => H - (offY + (y - minY) * scale);
-
-      let parts = [];
-
-      // Subtle 10-yard grid
-      const gridStepPx = 10 * scale;
-      if (gridStepPx >= 18) {
-        for (let gx = offX % gridStepPx; gx < W; gx += gridStepPx) {
-          parts.push(`<line x1="${gx.toFixed(1)}" y1="0" x2="${gx.toFixed(1)}" y2="${H}" stroke="rgba(255,255,255,0.04)" stroke-width="1"/>`);
-        }
-        for (let gy = offY % gridStepPx; gy < H; gy += gridStepPx) {
-          parts.push(`<line x1="0" y1="${gy.toFixed(1)}" x2="${W}" y2="${gy.toFixed(1)}" stroke="rgba(255,255,255,0.04)" stroke-width="1"/>`);
-        }
-      }
-
-      // Scale bar (10 yards)
-      const barPx = 10 * scale;
-      parts.push(`<line x1="18" y1="${H - 18}" x2="${(18 + barPx).toFixed(1)}" y2="${H - 18}" stroke="#e2b765" stroke-width="2"/>`);
-      parts.push(`<text x="${(24 + barPx).toFixed(1)}" y="${H - 14}" fill="#98a2b3" font-size="11" font-family="JetBrains Mono, monospace">10 碼</text>`);
-
-      const drawOrder = ["dk", "monk", "ret", "arcane", "shadow", "boss"];
-      drawOrder.forEach((k) => {
-        if (!visibleEnts[k]) return;
-        const track = b.tracks[k];
-        if (!track || !track.length) return;
-        const e = posData.entities[k];
-
-        if (showAllMode) {
-          const ptsStr = track.map((p) => `${toX(p[1]).toFixed(1)},${toY(p[2]).toFixed(1)}`).join(" ");
-          parts.push(`<polyline fill="none" stroke="${e.color}" stroke-opacity="${k === "boss" ? 0.55 : 0.35}" stroke-width="${k === "boss" ? 2.5 : 1.6}" ${k === "boss" ? 'stroke-dasharray="5 4"' : ""} points="${ptsStr}"/>`);
-          track.forEach((p, idx) => {
-            const cx = toX(p[1]).toFixed(1);
-            const cy = toY(p[2]).toFixed(1);
-            const isEnd = idx === track.length - 1;
-            if (k === "boss") {
-              if (idx === 0 || isEnd || idx % 5 === 0) {
-                parts.push(`<circle cx="${cx}" cy="${cy}" r="${isEnd ? 6 : 3.2}" fill="${e.color}" fill-opacity="${isEnd ? 0.95 : 0.55}" stroke="#0b0e14" stroke-width="1"/>`);
-              }
-            } else {
-              parts.push(`<circle cx="${cx}" cy="${cy}" r="${isEnd ? 5 : 2.6}" fill="${e.color}" fill-opacity="${isEnd ? 0.95 : 0.6}"/>`);
-            }
-          });
-          // Label centroid
-          const avgX = track.reduce((s, p) => s + p[1], 0) / track.length;
-          const avgY = track.reduce((s, p) => s + p[2], 0) / track.length;
-          parts.push(`<text x="${(toX(avgX) + 7).toFixed(1)}" y="${(toY(avgY) - 6).toFixed(1)}" fill="${e.color}" font-size="11.5" font-weight="700" stroke="#0b0e14" stroke-width="3" paint-order="stroke">${e.name}</text>`);
-        } else {
-          // Time-sliced trail (last 20s) + current marker
-          const trail = track.filter((p) => p[0] <= currentTimeSec && p[0] >= currentTimeSec - 24);
-          if (trail.length > 1) {
-            const ptsStr = trail.map((p) => `${toX(p[1]).toFixed(1)},${toY(p[2]).toFixed(1)}`).join(" ");
-            parts.push(`<polyline fill="none" stroke="${e.color}" stroke-opacity="0.55" stroke-width="2" points="${ptsStr}"/>`);
-          }
-          const cur = getPtAtTime(track, currentTimeSec);
-          if (cur) {
-            const cx = toX(cur[1]).toFixed(1);
-            const cy = toY(cur[2]).toFixed(1);
-            if (k === "boss") {
-              parts.push(`<polygon points="${cx},${Number(cy)-9} ${Number(cx)+9},${cy} ${cx},${Number(cy)+9} ${Number(cx)-9},${cy}" fill="${e.color}" stroke="#0b0e14" stroke-width="2"/>`);
-            } else {
-              parts.push(`<circle cx="${cx}" cy="${cy}" r="6.5" fill="${e.color}" stroke="#0b0e14" stroke-width="2"/>`);
-            }
-            parts.push(`<text x="${(Number(cx) + 9).toFixed(1)}" y="${(Number(cy) + 4).toFixed(1)}" fill="${e.color}" font-size="11.5" font-weight="700" stroke="#0b0e14" stroke-width="3" paint-order="stroke">${e.name}</text>`);
-          }
-        }
-      });
-
-      svgEl.innerHTML = parts.join("");
-      allBtn.classList.toggle("active", showAllMode);
-      timeLabel.textContent = showAllMode ? "全程軌跡" : `時間點 ${currentTimeSec}s / ${Math.round(b.dur)}s`;
-      secText.textContent = showAllMode ? "全程" : `${currentTimeSec}s`;
-    }
-
-    function renderPositioning() {
-      const b = posData.bosses[activeBossIdx];
-      document.getElementById("pos-map-title").textContent = `${b.name} — 真實 2D 站位分布`;
-      scrubber.max = Math.floor(b.dur);
-      scrubber.value = showAllMode ? 0 : currentTimeSec;
-
-      const order = ["ret", "arcane", "shadow", "dk", "monk"];
-      const rows = order
-        .map((k) => {
-          const e = posData.entities[k];
-          const m = b.metrics[k];
-          if (!m) return "";
-          return `
-          <tr>
-            <td><strong style="color:${e.color}">${e.name}</strong> <span style="color:#98a2b3;font-size:11px">(${e.role})</span></td>
-            <td class="num">${m.avgBossDist !== null ? m.avgBossDist.toFixed(1) : "—"}</td>
-            <td class="num">${m.avgTankDist !== null ? m.avgTankDist.toFixed(1) : "—"}</td>
-            <td class="num">${m.movePerMin.toFixed(1)}</td>
-            <td class="num">${m.spreadRadius.toFixed(1)}</td>
-          </tr>`;
-        })
-        .join("");
-
-      document.getElementById("pos-metrics-table").innerHTML = `
-        <table class="pos-table">
-          <thead>
-            <tr>
-              <th>玩家</th>
-              <th class="num">距王(碼)</th>
-              <th class="num">距坦(碼)</th>
-              <th class="num">移動/分</th>
-              <th class="num">活動半徑</th>
-            </tr>
-          </thead>
-          <tbody>${rows}</tbody>
-        </table>`;
-
-      document.getElementById("pos-tips-list").innerHTML = b.tips.map((t) => `<li>${t}</li>`).join("");
-      renderLegend();
-      drawMap();
-    }
-
-    scrubber.addEventListener("input", () => {
-      stopPlay();
-      showAllMode = false;
-      currentTimeSec = Number(scrubber.value);
-      drawMap();
-    });
-
-    allBtn.addEventListener("click", () => {
-      stopPlay();
-      showAllMode = true;
-      scrubber.value = 0;
-      drawMap();
-    });
-
-    playBtn.addEventListener("click", () => {
-      if (playTimer) {
-        stopPlay();
-        return;
-      }
-      const b = posData.bosses[activeBossIdx];
-      if (showAllMode || currentTimeSec >= Math.floor(b.dur)) {
-        currentTimeSec = 0;
-      }
-      showAllMode = false;
-      playBtn.textContent = "⏸ 暫停";
-      playTimer = setInterval(() => {
-        currentTimeSec += 2;
-        if (currentTimeSec > Math.floor(b.dur)) {
-          stopPlay();
-          return;
-        }
-        scrubber.value = currentTimeSec;
-        drawMap();
-      }, 220);
-    });
-
-    renderBossTabs();
-    renderPositioning();
-  }
-
-  // ===== Standout Hall of Fame (6 Additional Specs from Saved Logs) =====
-  const standouts = window.WOW_STANDOUTS_DATA;
-  if (standouts && standouts.length) {
-    let activeStandoutKey = standouts[0].key;
-    let standoutDmgMode = "total";
-
-    const gridEl = document.getElementById("standouts-grid");
-    const detailEl = document.getElementById("standout-detail");
-
-    function renderStandoutsGrid() {
-      gridEl.innerHTML = standouts
-        .map(
-          (s) => `
-        <article class="standout-card ${s.key === activeStandoutKey ? "active" : ""}"
-          style="--s-color:${s.color};--s-bg:${s.accentBg}" data-skey="${s.key}">
-          <div class="standout-top">
-            <div>
-              <div class="standout-name">${s.player}</div>
-              <div class="standout-meta">${s.classZh} · ${s.heroTalent.split(" ")[0]}</div>
-            </div>
-            <div class="standout-dps">
-              ${fmtK(s.overallDps)}
-              <div class="standout-meta">總傷 ${fmtM(s.totalDmg)}</div>
-            </div>
-          </div>
-          <div class="standout-highlight">${s.highlight}</div>
-          <div class="standout-tags">
-            <span class="standout-tag">${s.dungeon}</span>
-            <span class="standout-tag">分數 ${s.score}</span>
-            <span class="standout-tag">死 ${s.deaths} / 斷 ${s.interrupts}</span>
-          </div>
-        </article>`
-        )
-        .join("");
-
-      gridEl.querySelectorAll(".standout-card").forEach((card) => {
-        card.addEventListener("click", () => {
-          activeStandoutKey = card.dataset.skey;
-          renderStandoutsGrid();
-          renderStandoutDetail();
-        });
-      });
-    }
-
-    function renderStandoutDetail() {
-      const s = standouts.find((x) => x.key === activeStandoutKey);
-      const maxStat = Math.max(s.stats.crit, s.stats.haste, s.stats.mastery, s.stats.vers, 1);
-      const statList = [
-        { label: "全能", val: s.stats.vers, col: "#4ade80" },
-        { label: "加速", val: s.stats.haste, col: "#3fc7eb" },
-        { label: "致命", val: s.stats.crit, col: "#fbbf24" },
-        { label: "精通", val: s.stats.mastery, col: "#a374ff" }
-      ];
-
-      const sortedDmg = [...s.breakdown].sort((a, b) => b[standoutDmgMode] - a[standoutDmgMode]);
-      const maxPct = Math.max(...sortedDmg.map((d) => d[standoutDmgMode]), 1);
-
-      detailEl.innerHTML = `
-        <div class="spec-hero" style="--spec-color:${s.color}">
-          <div>
-            <h3>${s.player} — ${s.classZh}</h3>
-            <div class="spec-hero-sub">${s.heroTalent} · ${s.dungeon}（${s.date}，分數 ${s.score}）· 全程 ${fmtK(s.overallDps)} DPS · 死 ${s.deaths} / 斷法 ${s.interrupts}</div>
-            <p class="spec-summary-text">${s.summary}</p>
-            <div class="cast-pill-list">
-              ${s.keyCasts.map((c) => `<span class="cast-pill">${c}</span>`).join("")}
-            </div>
-          </div>
-          <div>
-            <div class="stat-bars">
-              ${statList
-                .map(
-                  (st) => `
-                <div class="stat-row">
-                  <span>${st.label}</span>
-                  <div class="bar-track">
-                    <div class="bar-fill" style="width:${((st.val / maxStat) * 100).toFixed(1)}%;background:${st.col}"></div>
-                  </div>
-                  <span class="mono-right">${st.val}</span>
-                </div>`
-                )
-                .join("")}
-            </div>
-          </div>
-        </div>
-
-        <div class="two-col-grid">
-          <div class="panel">
-            <div class="panel-header">
-              <h3>核心傷害占比</h3>
-              <div class="pill-toggle" id="standout-dmg-toggle">
-                <button type="button" data-mode="total" class="${standoutDmgMode === "total" ? "active" : ""}">全程</button>
-                <button type="button" data-mode="boss" class="${standoutDmgMode === "boss" ? "active" : ""}">Boss 單體</button>
-                <button type="button" data-mode="trash" class="${standoutDmgMode === "trash" ? "active" : ""}">小怪 AoE</button>
-              </div>
-            </div>
-            <div class="dmg-table">
-              ${sortedDmg
-                .map((d) => {
-                  const val = d[standoutDmgMode];
-                  const width = Math.max(3, (val / maxPct) * 100);
-                  return `
-                  <div class="dmg-row">
-                    <div class="dmg-name" title="${d.name}">${d.name}</div>
-                    <div class="bar-track">
-                      <div class="bar-fill" style="width:${width.toFixed(1)}%;background:${s.color}"></div>
-                    </div>
-                    <div class="dmg-pct">${val.toFixed(1)}%</div>
-                    <div class="dmg-extra">爆擊 ${d.crit}% · 均 ${fmtK(d.avg)}</div>
-                  </div>`;
-                })
-                .join("")}
-            </div>
-          </div>
-
-          <div class="panel">
-            <div class="panel-header">
-              <h3>${s.openerTitle}</h3>
-              <span class="badge-muted">實戰起手</span>
-            </div>
-            <div class="cast-flow">
-              ${s.opener
-                .map(
-                  (st, idx) => `
-                <div class="cast-step ${st.type}">
-                  <span class="cast-time">${st.t}</span>
-                  <span class="cast-skill">${st.skill}</span>
-                </div>
-                ${idx < s.opener.length - 1 ? '<span class="cast-arrow">→</span>' : ""}`
-                )
-                .join("")}
-            </div>
-            <ul class="tips-list" style="margin-bottom:0">
-              ${s.tips.map((t) => `<li>${t}</li>`).join("")}
-            </ul>
-          </div>
-        </div>
-      `;
-
-      detailEl.querySelectorAll("#standout-dmg-toggle button").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          standoutDmgMode = btn.dataset.mode;
-          renderStandoutDetail();
-        });
-      });
-    }
-
-    renderStandoutsGrid();
-    renderStandoutDetail();
-  }
 })();

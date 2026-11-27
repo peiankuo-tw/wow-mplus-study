@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WoW 大秘境實戰學習誌｜+18 兇殺路三職業循環與占比教學</title>
-  <meta name="description" content="基於真實高層大秘境戰鬥紀錄（+18 兇殺路 Murder Row）的魔獸世界繁體中文 DPS 循環、爆發軸與傷害占比教學網站。" />
+  <title>WoW 大秘境實戰學習誌｜Midnight S2 全副本 DPS 循環、占比與 2D 站位庫</title>
+  <meta name="description" content="基於真實高層大秘境戰鬥紀錄（+17/+18 涵蓋 7 大副本、12 大專精）的魔獸世界繁體中文實戰學習與 2D 站位分析網站。" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet" />
@@ -18,41 +18,42 @@
         <span class="brand-title">大秘境實戰學習誌</span>
       </div>
       <nav class="nav-links" aria-label="主要導覽">
-        <a href="#overview">戰況總覽</a>
-        <a href="#spec-deep-dive">三職業拆解</a>
-        <a href="#positioning">站位分析</a>
-        <a href="#standouts">全紀錄亮眼高手</a>
-        <a href="#principles">高手心法</a>
+        <a href="#dungeon-hub">選擇副本</a>
+        <a href="#run-overview">副本總覽</a>
+        <a href="#spec-deep-dive">職業拆解</a>
+        <a href="#positioning">2D 站位</a>
+        <a href="#hall-of-fame">全紀錄亮眼高手</a>
+        <a href="#principles">共通心法</a>
       </nav>
     </div>
   </header>
 
   <main>
-    <!-- Hero Banner -->
-    <section class="hero">
+    <!-- Hero + Multi-Dungeon Hub -->
+    <section class="hero" id="dungeon-hub">
       <div class="container">
-        <div class="hero-tag">真實 Combat Log 實戰教材 · Midnight 12.0</div>
+        <div class="hero-tag">Midnight 12.0 真實 Combat Log 教材庫 · 8 場 +17/+18 限時通關 · 7 大副本 · 12 大專精</div>
         <h1 class="hero-title">
-          <span class="gold">+18 兇殺路</span>
-          <span class="hero-sub">Murder Row · 三大 DPS 循環與傷害占比深度教學</span>
+          <span class="gold">全副本大秘境實戰庫</span>
+          <span class="hero-sub">依副本深度探討循環、占比與 2D 站位</span>
         </h1>
         <p class="hero-desc">
-          從真實限時紀錄（30:42，+3:18 限時，458.6 分）逐行拆解
-          <strong class="c-ret">懲戒聖騎士</strong>、
-          <strong class="c-arcane">秘法法師</strong> 與
-          <strong class="c-shadow">暗影牧師</strong> 的傷害結構、大小爆發軸對齊與實戰起手循環。
+          點選下方任一副本即可即時切換該場次的完整戰報、三位 DPS 傷害占比與真實施法起手、以及每一隻 Boss 的真實 2D 站位回放；也可直接從
+          <a href="#hall-of-fame" class="inline-gold-link">全紀錄亮眼高手名鑑</a> 反向一鍵跳回該高手所屬副本查看細節。
         </p>
 
-        <div class="meta-grid" id="run-meta-grid"></div>
+        <div class="dungeon-hub-grid" id="dungeon-hub-grid"></div>
       </div>
     </section>
 
-    <!-- Overview Section -->
-    <section class="section" id="overview">
+    <!-- Active Dungeon Overview -->
+    <section class="section" id="run-overview">
       <div class="container">
+        <div class="active-run-banner" id="active-run-banner"></div>
+
         <div class="section-head">
-          <h2>一、全場戰況總覽與分王對比</h2>
-          <p>先看整體數據輪廓，理解各專精在單體 Boss 與大波小怪的發力點差異。</p>
+          <h2>一、本場副本戰況總覽與分王對比</h2>
+          <p>點擊任一位 DPS 卡片可直接跳到該玩家的傷害占比與起手循環拆解。</p>
         </div>
 
         <div class="dps-cards-grid" id="overview-dps-cards"></div>
@@ -60,7 +61,7 @@
         <div class="two-col-grid">
           <div class="panel">
             <div class="panel-header">
-              <h3>四隻 Boss 分王 DPS 比較</h3>
+              <h3>本副本各 Boss 分王 DPS 比較</h3>
               <span class="badge-muted">單位：DPS</span>
             </div>
             <div id="boss-compare-chart" class="boss-chart"></div>
@@ -68,10 +69,10 @@
 
           <div class="panel">
             <div class="panel-header">
-              <h3>全場嗜血與灌注調度</h3>
-              <span class="badge-muted">團隊協同</span>
+              <h3>本場嗜血時間軸與隊伍編成</h3>
+              <span class="badge-muted">官方職業色</span>
             </div>
-            <div id="lust-pi-panel"></div>
+            <div id="lust-roster-panel"></div>
           </div>
         </div>
       </div>
@@ -81,12 +82,11 @@
     <section class="section section-alt" id="spec-deep-dive">
       <div class="container">
         <div class="section-head">
-          <h2>二、三大 DPS 職業深度拆解</h2>
-          <p>點擊切換職業，可即時切換「全程 / Boss 單體 / 小怪 AoE」傷害占比與真實施法序列。</p>
+          <h2 id="spec-section-title">二、本場三位 DPS 深度拆解</h2>
+          <p>切換玩家分頁，可即時切換「全程 / Boss 單體 / 小怪 AoE」傷害占比、關鍵施法統計與一王真實施法起手。</p>
         </div>
 
         <div class="spec-tabs" id="spec-tabs" role="tablist"></div>
-
         <div id="spec-content" class="spec-content"></div>
       </div>
     </section>
@@ -95,8 +95,8 @@
     <section class="section" id="positioning">
       <div class="container">
         <div class="section-head">
-          <h2>三、Boss 戰 2D 站位與距離分析</h2>
-          <p>直接還原 Combat Log 真實 <code>(X, Y)</code> 座標！採用魔獸世界官方職業顏色（<span class="c-dk">死亡騎士</span> / <span class="c-monk">武僧</span> / <span class="c-ret">聖騎士</span> / <span class="c-arcane">法師</span> / <span class="c-shadow">牧師</span>），支援時間軸回放與距離量化分析。</p>
+          <h2 id="pos-section-title">三、本副本 Boss 戰 2D 站位與距離分析</h2>
+          <p>直接還原 Combat Log 真實 <code>(X, Y)</code> 座標，全部採用魔獸世界官方職業顏色，支援時間軸回放與量化距離對比。</p>
         </div>
 
         <div class="spec-tabs" id="pos-boss-tabs"></div>
@@ -118,7 +118,7 @@
             <div class="pos-scrubber-row">
               <button type="button" class="pos-all-btn active" id="pos-all-btn">顯示全程</button>
               <input type="range" id="pos-scrubber" min="0" max="100" value="0" />
-              <span class="mono-right" id="pos-sec-text" style="min-width:56px">0s</span>
+              <span class="mono-right" id="pos-sec-text" style="min-width:56px">全程</span>
             </div>
 
             <div class="pos-legend" id="pos-legend"></div>
@@ -135,8 +135,8 @@
 
             <div class="panel">
               <div class="panel-header">
-                <h3>本場站位教學重點</h3>
-                <span class="badge-muted">實戰解讀</span>
+                <h3>自動站位觀察重點</h3>
+                <span class="badge-muted">距離與走位解讀</span>
               </div>
               <ul class="tips-list" id="pos-tips-list" style="margin-bottom:0"></ul>
             </div>
@@ -145,16 +145,15 @@
       </div>
     </section>
 
-    <!-- Standout Hall of Fame Section -->
-    <section class="section section-alt" id="standouts">
+    <!-- Hall of Fame (Bidirectional Jump Back to Dungeon) -->
+    <section class="section section-alt" id="hall-of-fame">
       <div class="container">
         <div class="section-head">
-          <h2>四、本機紀錄亮眼高手名鑑（跨副本精選 6 大專精）</h2>
-          <p>掃描你 2026 年 11 月全部 14 場 +17/+18 限時通關紀錄，挑出另外 6 個職業/專精的最強樣本（含 411.5k 零死敏銳賊、368.5k 刺殺賊與 12.0 新專精吞噬惡魔獵人）。點擊任意卡片即可查看詳細占比與起手！</p>
+          <h2>四、全紀錄亮眼高手名鑑（12 大專精 TOP 標竿）</h2>
+          <p>跨 8 場高層限時紀錄挑出每個專精的最高表現。點擊任一張高手卡片，會<strong>直接反向切換至該高手所屬副本並鎖定他的詳細拆解與站位表現</strong>！</p>
         </div>
 
-        <div class="standouts-grid" id="standouts-grid"></div>
-        <div id="standout-detail" class="standout-detail"></div>
+        <div class="standouts-grid" id="hall-of-fame-grid"></div>
       </div>
     </section>
 
@@ -162,8 +161,8 @@
     <section class="section" id="principles">
       <div class="container">
         <div class="section-head">
-          <h2>五、高手共通的底層心法</h2>
-          <p>無論你玩哪個職業，這四個從高層 Log 驗證出的紀律都能立刻拉升你的實戰上限。</p>
+          <h2>五、高層大秘境共通的底層心法</h2>
+          <p>從跨副本 12 大專精實戰紀錄歸納出的四個共通紀律。</p>
         </div>
         <div class="principles-grid" id="principles-grid"></div>
       </div>
@@ -173,17 +172,15 @@
   <footer class="footer">
     <div class="container footer-inner">
       <div>
-        <strong>WoW 大秘境實戰學習誌</strong> · 資料來源：2026 年 11 月 +17/+18 限時戰鬥紀錄解析（共收錄 9 大專精）
+        <strong>WoW 大秘境實戰學習誌</strong> · 資料來源：2026 年 11 月 8 場 +17/+18 限時戰鬥紀錄（7 大副本 · 12 大專精）
       </div>
       <div class="footer-note">
-        純靜態網站架構，可直接部署於 GitHub Pages 作為個人魔獸學習筆記庫。
+        純靜態網站架構，託管於 GitHub Pages，可持續擴充更多副本與朋友提供的 Combat Log。
       </div>
     </div>
   </footer>
 
-  <script src="data/murder-row-18.js"></script>
-  <script src="data/positions-mr18.js"></script>
-  <script src="data/standouts-2026.js"></script>
+  <script src="data/runs-db.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
