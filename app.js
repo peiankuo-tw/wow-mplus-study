@@ -5,6 +5,7 @@
   let activeRunId = db.runs[0].id;
   let activeDpsKey = "dps0";
   let activeDmgMode = "total"; // total | boss | trash
+  let activeBurstMode = "boss"; // boss | trash
   let activeBossIdx = 0;
   let showAllMode = true;
   let currentTimeSec = 0;
@@ -331,25 +332,13 @@
 
         <div class="panel">
           <div class="panel-header">
-            <h3>一王實戰起手序列（${d.openerBoss}）</h3>
-            <span class="badge-muted">前 24 秒真實施法</span>
+            <h3>實戰大爆發手順（以主大招為 0.0s）</h3>
+            <div class="pill-toggle" id="burst-mode-toggle">
+              <button type="button" data-bmode="boss" class="${activeBurstMode === "boss" ? "active" : ""}">王戰主爆發</button>
+              <button type="button" data-bmode="trash" class="${activeBurstMode === "trash" ? "active" : ""}">小怪主爆發</button>
+            </div>
           </div>
-          <div class="cast-flow">
-            ${
-              d.opener.length
-                ? d.opener
-                    .map(
-                      (st, idx) => `
-                    <div class="cast-step ${idx < 4 ? "burst" : ""}">
-                      <span class="cast-time">${st.t}</span>
-                      <span class="cast-skill">${st.skill}</span>
-                    </div>
-                    ${idx < d.opener.length - 1 ? '<span class="cast-arrow">→</span>' : ""}`
-                    )
-                    .join("")
-                : `<div style="color:#98a2b3">此王起手紀錄不足</div>`
-            }
-          </div>
+          ${renderBurstPanel(d)}
         </div>
       </div>`;
 
@@ -359,6 +348,68 @@
         renderSpecContent();
       });
     });
+
+    contentEl.querySelectorAll("#burst-mode-toggle button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeBurstMode = btn.dataset.bmode;
+        renderSpecContent();
+      });
+    });
+  }
+
+  function renderBurstPanel(d) {
+    const win = activeBurstMode === "boss" ? (d.bossBurst || d.trashBurst) : (d.trashBurst || d.bossBurst);
+    const tl = d.burstTimeline || [];
+
+    const contextHtml = win
+      ? `<div class="burst-context-box">
+           <div>
+             <strong>主大招：${win.cdName}</strong>
+             <span class="burst-where">發動於 ${win.where}（副本 ${win.time}）</span>
+           </div>
+           ${win.paired && win.paired.length ? `<div class="burst-paired">同步開啟：${win.paired.map((p) => `<span>${p}</span>`).join("")}</div>` : ""}
+         </div>`
+      : `<div class="burst-context-box">本場未偵測到該模式的主爆發窗口</div>`;
+
+    const legendHtml = `
+      <div class="phase-legend">
+        <span class="phase-dot prep">前置鋪墊（開大前 5s）</span>
+        <span class="phase-dot cd">主大招 / 飾品 / 藥水啟動（0.0s）</span>
+        <span class="phase-dot cast">爆發窗口內傾瀉（+14s）</span>
+      </div>`;
+
+    const flowHtml = win && win.steps && win.steps.length
+      ? `<div class="cast-flow">
+          ${win.steps
+            .map(
+              (st, idx) => `
+            <div class="cast-step phase-${st.phase}">
+              <span class="cast-time">${st.t}</span>
+              <span class="cast-skill">${st.skill}</span>
+            </div>
+            ${idx < win.steps.length - 1 ? '<span class="cast-arrow">→</span>' : ""}`
+            )
+            .join("")}
+        </div>`
+      : "";
+
+    const tlHtml = tl.length
+      ? `<div class="cd-timeline-block">
+           <div class="cd-timeline-title">全場「${d.primaryCd}」施放軸（共 ${tl.length} 次 — 可看哪些王是開怪就開、哪些王是延後開）</div>
+           <div class="cd-timeline-chips">
+             ${tl
+               .map(
+                 (ev) => `
+               <span class="cd-tl-chip ${ev.isBoss ? "is-boss" : ""}">
+                 <strong>${ev.time}</strong> ${ev.where}${ev.paired.length ? ` <em>+${ev.paired.length}同步</em>` : ""}
+               </span>`
+               )
+               .join("")}
+           </div>
+         </div>`
+      : "";
+
+    return contextHtml + legendHtml + flowHtml + tlHtml;
   }
 
   // ===== 4. Boss 2D Positioning Analysis =====

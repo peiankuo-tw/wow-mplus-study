@@ -1218,6 +1218,125 @@ body {
   color: var(--gold);
 }
 
+/* Phased Burst Sequence & CD Timeline */
+.burst-context-box {
+  background: rgba(226, 183, 101, 0.08);
+  border: 1px solid rgba(226, 183, 101, 0.3);
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+
+.burst-where {
+  color: var(--text-muted);
+  margin-left: 8px;
+  font-size: 12.5px;
+}
+
+.burst-paired {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.burst-paired span {
+  background: rgba(226, 183, 101, 0.18);
+  color: var(--gold);
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.phase-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.phase-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.phase-dot::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+}
+
+.phase-dot.prep::before { background: #3fc7eb; }
+.phase-dot.cd::before { background: #e2b765; }
+.phase-dot.cast::before { background: rgba(255, 255, 255, 0.35); }
+
+.cast-step.phase-prep {
+  border-color: rgba(63, 199, 235, 0.42);
+  background: rgba(63, 199, 235, 0.09);
+}
+
+.cast-step.phase-cd {
+  border-color: rgba(226, 183, 101, 0.72);
+  background: rgba(226, 183, 101, 0.18);
+}
+
+.cast-step.phase-cd .cast-skill {
+  color: var(--gold);
+}
+
+.cast-step.phase-cast {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.cd-timeline-block {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.cd-timeline-title {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.cd-timeline-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cd-tl-chip {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 4px 8px;
+  color: var(--text-muted);
+}
+
+.cd-tl-chip.is-boss {
+  border-color: rgba(226, 183, 101, 0.4);
+  background: rgba(226, 183, 101, 0.09);
+  color: var(--text);
+}
+
+.cd-tl-chip em {
+  font-style: normal;
+  color: var(--green);
+  margin-left: 3px;
+}
+
 /* Footer */
 .footer {
   border-top: 1px solid var(--border);
