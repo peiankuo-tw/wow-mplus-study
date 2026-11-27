@@ -365,4 +365,252 @@
   renderSpecTabs();
   renderSpecContent();
   renderPrinciples();
+
+  // ===== Boss 2D Positioning Analysis =====
+  const posData = window.WOW_POSITIONS_DATA;
+  if (posData && posData.bosses && posData.bosses.length) {
+    let activeBossIdx = 1; // Default to Boss 2 (classic melee vs ranged split!)
+    let showAllMode = true;
+    let currentTimeSec = 0;
+    let playTimer = null;
+    const visibleEnts = { dk: true, monk: true, ret: true, arcane: true, shadow: true, boss: true };
+
+    const bossTabsEl = document.getElementById("pos-boss-tabs");
+    const svgEl = document.getElementById("pos-svg");
+    const scrubber = document.getElementById("pos-scrubber");
+    const secText = document.getElementById("pos-sec-text");
+    const timeLabel = document.getElementById("pos-time-label");
+    const playBtn = document.getElementById("pos-play-btn");
+    const allBtn = document.getElementById("pos-all-btn");
+
+    function stopPlay() {
+      if (playTimer) {
+        clearInterval(playTimer);
+        playTimer = null;
+        playBtn.textContent = "▶ 播放走位";
+      }
+    }
+
+    function getPtAtTime(track, t) {
+      if (!track || !track.length) return null;
+      let best = track[0];
+      for (let i = 0; i < track.length; i++) {
+        if (track[i][0] <= t) best = track[i];
+        else break;
+      }
+      return best;
+    }
+
+    function renderBossTabs() {
+      const shortNames = ["一王", "二王", "三王", "尾王"];
+      bossTabsEl.innerHTML = posData.bosses
+        .map(
+          (b, idx) => `
+        <button type="button" class="spec-tab-btn ${idx === activeBossIdx ? "active" : ""}"
+          style="--tab-color:#e2b765;--tab-bg:rgba(226,183,101,0.14)" data-bidx="${idx}">
+          <span>${shortNames[idx] || "Boss"} · ${b.name} (${Math.round(b.dur)}s)</span>
+        </button>`
+        )
+        .join("");
+      bossTabsEl.querySelectorAll("button").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          stopPlay();
+          activeBossIdx = Number(btn.dataset.bidx);
+          showAllMode = true;
+          currentTimeSec = 0;
+          renderBossTabs();
+          renderPositioning();
+        });
+      });
+    }
+
+    function renderLegend() {
+      const order = ["boss", "dk", "monk", "ret", "arcane", "shadow"];
+      document.getElementById("pos-legend").innerHTML = order
+        .map((k) => {
+          const e = posData.entities[k];
+          return `
+          <button type="button" class="legend-chip ${visibleEnts[k] ? "" : "off"}" data-ek="${k}">
+            <span class="legend-swatch" style="background:${e.color}"></span>
+            <span style="color:${e.color};font-weight:700">${e.name}</span>
+            <span style="color:#98a2b3;font-size:11px">(${e.role})</span>
+          </button>`;
+        })
+        .join("");
+
+      document.querySelectorAll("#pos-legend .legend-chip").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const k = btn.dataset.ek;
+          visibleEnts[k] = !visibleEnts[k];
+          renderLegend();
+          drawMap();
+        });
+      });
+    }
+
+    function drawMap() {
+      const b = posData.bosses[activeBossIdx];
+      const [minX, maxX, minY, maxY] = b.bounds;
+      const W = 600, H = 440, PAD = 42;
+      const spanX = Math.max(10, maxX - minX);
+      const spanY = Math.max(10, maxY - minY);
+      const scale = Math.min((W - PAD * 2) / spanX, (H - PAD * 2) / spanY);
+      const offX = (W - spanX * scale) / 2;
+      const offY = (H - spanY * scale) / 2;
+
+      const toX = (x) => offX + (x - minX) * scale;
+      const toY = (y) => H - (offY + (y - minY) * scale);
+
+      let parts = [];
+
+      // Subtle 10-yard grid
+      const gridStepPx = 10 * scale;
+      if (gridStepPx >= 18) {
+        for (let gx = offX % gridStepPx; gx < W; gx += gridStepPx) {
+          parts.push(`<line x1="${gx.toFixed(1)}" y1="0" x2="${gx.toFixed(1)}" y2="${H}" stroke="rgba(255,255,255,0.04)" stroke-width="1"/>`);
+        }
+        for (let gy = offY % gridStepPx; gy < H; gy += gridStepPx) {
+          parts.push(`<line x1="0" y1="${gy.toFixed(1)}" x2="${W}" y2="${gy.toFixed(1)}" stroke="rgba(255,255,255,0.04)" stroke-width="1"/>`);
+        }
+      }
+
+      // Scale bar (10 yards)
+      const barPx = 10 * scale;
+      parts.push(`<line x1="18" y1="${H - 18}" x2="${(18 + barPx).toFixed(1)}" y2="${H - 18}" stroke="#e2b765" stroke-width="2"/>`);
+      parts.push(`<text x="${(24 + barPx).toFixed(1)}" y="${H - 14}" fill="#98a2b3" font-size="11" font-family="JetBrains Mono, monospace">10 碼</text>`);
+
+      const drawOrder = ["dk", "monk", "ret", "arcane", "shadow", "boss"];
+      drawOrder.forEach((k) => {
+        if (!visibleEnts[k]) return;
+        const track = b.tracks[k];
+        if (!track || !track.length) return;
+        const e = posData.entities[k];
+
+        if (showAllMode) {
+          const ptsStr = track.map((p) => `${toX(p[1]).toFixed(1)},${toY(p[2]).toFixed(1)}`).join(" ");
+          parts.push(`<polyline fill="none" stroke="${e.color}" stroke-opacity="${k === "boss" ? 0.55 : 0.35}" stroke-width="${k === "boss" ? 2.5 : 1.6}" ${k === "boss" ? 'stroke-dasharray="5 4"' : ""} points="${ptsStr}"/>`);
+          track.forEach((p, idx) => {
+            const cx = toX(p[1]).toFixed(1);
+            const cy = toY(p[2]).toFixed(1);
+            const isEnd = idx === track.length - 1;
+            if (k === "boss") {
+              if (idx === 0 || isEnd || idx % 5 === 0) {
+                parts.push(`<circle cx="${cx}" cy="${cy}" r="${isEnd ? 6 : 3.2}" fill="${e.color}" fill-opacity="${isEnd ? 0.95 : 0.55}" stroke="#0b0e14" stroke-width="1"/>`);
+              }
+            } else {
+              parts.push(`<circle cx="${cx}" cy="${cy}" r="${isEnd ? 5 : 2.6}" fill="${e.color}" fill-opacity="${isEnd ? 0.95 : 0.6}"/>`);
+            }
+          });
+          // Label centroid
+          const avgX = track.reduce((s, p) => s + p[1], 0) / track.length;
+          const avgY = track.reduce((s, p) => s + p[2], 0) / track.length;
+          parts.push(`<text x="${(toX(avgX) + 7).toFixed(1)}" y="${(toY(avgY) - 6).toFixed(1)}" fill="${e.color}" font-size="11.5" font-weight="700" stroke="#0b0e14" stroke-width="3" paint-order="stroke">${e.name}</text>`);
+        } else {
+          // Time-sliced trail (last 20s) + current marker
+          const trail = track.filter((p) => p[0] <= currentTimeSec && p[0] >= currentTimeSec - 24);
+          if (trail.length > 1) {
+            const ptsStr = trail.map((p) => `${toX(p[1]).toFixed(1)},${toY(p[2]).toFixed(1)}`).join(" ");
+            parts.push(`<polyline fill="none" stroke="${e.color}" stroke-opacity="0.55" stroke-width="2" points="${ptsStr}"/>`);
+          }
+          const cur = getPtAtTime(track, currentTimeSec);
+          if (cur) {
+            const cx = toX(cur[1]).toFixed(1);
+            const cy = toY(cur[2]).toFixed(1);
+            if (k === "boss") {
+              parts.push(`<polygon points="${cx},${Number(cy)-9} ${Number(cx)+9},${cy} ${cx},${Number(cy)+9} ${Number(cx)-9},${cy}" fill="${e.color}" stroke="#0b0e14" stroke-width="2"/>`);
+            } else {
+              parts.push(`<circle cx="${cx}" cy="${cy}" r="6.5" fill="${e.color}" stroke="#0b0e14" stroke-width="2"/>`);
+            }
+            parts.push(`<text x="${(Number(cx) + 9).toFixed(1)}" y="${(Number(cy) + 4).toFixed(1)}" fill="${e.color}" font-size="11.5" font-weight="700" stroke="#0b0e14" stroke-width="3" paint-order="stroke">${e.name}</text>`);
+          }
+        }
+      });
+
+      svgEl.innerHTML = parts.join("");
+      allBtn.classList.toggle("active", showAllMode);
+      timeLabel.textContent = showAllMode ? "全程軌跡" : `時間點 ${currentTimeSec}s / ${Math.round(b.dur)}s`;
+      secText.textContent = showAllMode ? "全程" : `${currentTimeSec}s`;
+    }
+
+    function renderPositioning() {
+      const b = posData.bosses[activeBossIdx];
+      document.getElementById("pos-map-title").textContent = `${b.name} — 真實 2D 站位分布`;
+      scrubber.max = Math.floor(b.dur);
+      scrubber.value = showAllMode ? 0 : currentTimeSec;
+
+      const order = ["ret", "arcane", "shadow", "dk", "monk"];
+      const rows = order
+        .map((k) => {
+          const e = posData.entities[k];
+          const m = b.metrics[k];
+          if (!m) return "";
+          return `
+          <tr>
+            <td><strong style="color:${e.color}">${e.name}</strong> <span style="color:#98a2b3;font-size:11px">(${e.role})</span></td>
+            <td class="num">${m.avgBossDist !== null ? m.avgBossDist.toFixed(1) : "—"}</td>
+            <td class="num">${m.avgTankDist !== null ? m.avgTankDist.toFixed(1) : "—"}</td>
+            <td class="num">${m.movePerMin.toFixed(1)}</td>
+            <td class="num">${m.spreadRadius.toFixed(1)}</td>
+          </tr>`;
+        })
+        .join("");
+
+      document.getElementById("pos-metrics-table").innerHTML = `
+        <table class="pos-table">
+          <thead>
+            <tr>
+              <th>玩家</th>
+              <th class="num">距王(碼)</th>
+              <th class="num">距坦(碼)</th>
+              <th class="num">移動/分</th>
+              <th class="num">活動半徑</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>`;
+
+      document.getElementById("pos-tips-list").innerHTML = b.tips.map((t) => `<li>${t}</li>`).join("");
+      renderLegend();
+      drawMap();
+    }
+
+    scrubber.addEventListener("input", () => {
+      stopPlay();
+      showAllMode = false;
+      currentTimeSec = Number(scrubber.value);
+      drawMap();
+    });
+
+    allBtn.addEventListener("click", () => {
+      stopPlay();
+      showAllMode = true;
+      scrubber.value = 0;
+      drawMap();
+    });
+
+    playBtn.addEventListener("click", () => {
+      if (playTimer) {
+        stopPlay();
+        return;
+      }
+      const b = posData.bosses[activeBossIdx];
+      if (showAllMode || currentTimeSec >= Math.floor(b.dur)) {
+        currentTimeSec = 0;
+      }
+      showAllMode = false;
+      playBtn.textContent = "⏸ 暫停";
+      playTimer = setInterval(() => {
+        currentTimeSec += 2;
+        if (currentTimeSec > Math.floor(b.dur)) {
+          stopPlay();
+          return;
+        }
+        scrubber.value = currentTimeSec;
+        drawMap();
+      }, 220);
+    });
+
+    renderBossTabs();
+    renderPositioning();
+  }
 })();

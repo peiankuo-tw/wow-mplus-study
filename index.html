@@ -20,7 +20,8 @@
       <nav class="nav-links" aria-label="主要導覽">
         <a href="#overview">戰況總覽</a>
         <a href="#spec-deep-dive">三職業拆解</a>
-        <a href="#principles">高手共通心法</a>
+        <a href="#positioning">站位分析</a>
+        <a href="#principles">高手心法</a>
       </nav>
     </div>
   </header>
@@ -89,11 +90,65 @@
       </div>
     </section>
 
-    <!-- Principles Section -->
-    <section class="section" id="principles">
+    <!-- Positioning Analysis Section -->
+    <section class="section" id="positioning">
       <div class="container">
         <div class="section-head">
-          <h2>三、三人共通的高手底層心法</h2>
+          <h2>三、Boss 戰 2D 站位與距離分析</h2>
+          <p>直接還原 Combat Log 真實 <code>(X, Y)</code> 座標！採用魔獸世界官方職業顏色（<span class="c-dk">死亡騎士</span> / <span class="c-monk">武僧</span> / <span class="c-ret">聖騎士</span> / <span class="c-arcane">法師</span> / <span class="c-shadow">牧師</span>），支援時間軸回放與距離量化分析。</p>
+        </div>
+
+        <div class="spec-tabs" id="pos-boss-tabs"></div>
+
+        <div class="pos-layout">
+          <div class="panel pos-map-panel">
+            <div class="panel-header">
+              <h3 id="pos-map-title">戰場 2D 座標分布</h3>
+              <div class="pos-controls">
+                <button type="button" class="pos-play-btn" id="pos-play-btn">▶ 播放走位</button>
+                <span class="badge-muted" id="pos-time-label">全程軌跡</span>
+              </div>
+            </div>
+
+            <div class="pos-canvas-wrap">
+              <svg id="pos-svg" viewBox="0 0 600 440" role="img" aria-label="Boss 戰 2D 站位圖"></svg>
+            </div>
+
+            <div class="pos-scrubber-row">
+              <button type="button" class="pos-all-btn active" id="pos-all-btn">顯示全程</button>
+              <input type="range" id="pos-scrubber" min="0" max="100" value="0" />
+              <span class="mono-right" id="pos-sec-text" style="min-width:56px">0s</span>
+            </div>
+
+            <div class="pos-legend" id="pos-legend"></div>
+          </div>
+
+          <div class="pos-side">
+            <div class="panel">
+              <div class="panel-header">
+                <h3>量化站位指標</h3>
+                <span class="badge-muted">單位：碼 (yd)</span>
+              </div>
+              <div id="pos-metrics-table"></div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h3>本場站位教學重點</h3>
+                <span class="badge-muted">實戰解讀</span>
+              </div>
+              <ul class="tips-list" id="pos-tips-list" style="margin-bottom:0"></ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Principles Section -->
+    <section class="section section-alt" id="principles">
+      <div class="container">
+        <div class="section-head">
+          <h2>四、三人共通的高手底層心法</h2>
           <p>無論你玩哪個職業，這四個從高層 Log 驗證出的紀律都能立刻拉升你的實戰上限。</p>
         </div>
         <div class="principles-grid" id="principles-grid"></div>
@@ -113,6 +168,7 @@
   </footer>
 
   <script src="data/murder-row-18.js"></script>
+  <script src="data/positions-mr18.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
