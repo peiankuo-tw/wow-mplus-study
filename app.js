@@ -613,4 +613,154 @@
     renderBossTabs();
     renderPositioning();
   }
+
+  // ===== Standout Hall of Fame (6 Additional Specs from Saved Logs) =====
+  const standouts = window.WOW_STANDOUTS_DATA;
+  if (standouts && standouts.length) {
+    let activeStandoutKey = standouts[0].key;
+    let standoutDmgMode = "total";
+
+    const gridEl = document.getElementById("standouts-grid");
+    const detailEl = document.getElementById("standout-detail");
+
+    function renderStandoutsGrid() {
+      gridEl.innerHTML = standouts
+        .map(
+          (s) => `
+        <article class="standout-card ${s.key === activeStandoutKey ? "active" : ""}"
+          style="--s-color:${s.color};--s-bg:${s.accentBg}" data-skey="${s.key}">
+          <div class="standout-top">
+            <div>
+              <div class="standout-name">${s.player}</div>
+              <div class="standout-meta">${s.classZh} · ${s.heroTalent.split(" ")[0]}</div>
+            </div>
+            <div class="standout-dps">
+              ${fmtK(s.overallDps)}
+              <div class="standout-meta">總傷 ${fmtM(s.totalDmg)}</div>
+            </div>
+          </div>
+          <div class="standout-highlight">${s.highlight}</div>
+          <div class="standout-tags">
+            <span class="standout-tag">${s.dungeon}</span>
+            <span class="standout-tag">分數 ${s.score}</span>
+            <span class="standout-tag">死 ${s.deaths} / 斷 ${s.interrupts}</span>
+          </div>
+        </article>`
+        )
+        .join("");
+
+      gridEl.querySelectorAll(".standout-card").forEach((card) => {
+        card.addEventListener("click", () => {
+          activeStandoutKey = card.dataset.skey;
+          renderStandoutsGrid();
+          renderStandoutDetail();
+        });
+      });
+    }
+
+    function renderStandoutDetail() {
+      const s = standouts.find((x) => x.key === activeStandoutKey);
+      const maxStat = Math.max(s.stats.crit, s.stats.haste, s.stats.mastery, s.stats.vers, 1);
+      const statList = [
+        { label: "全能", val: s.stats.vers, col: "#4ade80" },
+        { label: "加速", val: s.stats.haste, col: "#3fc7eb" },
+        { label: "致命", val: s.stats.crit, col: "#fbbf24" },
+        { label: "精通", val: s.stats.mastery, col: "#a374ff" }
+      ];
+
+      const sortedDmg = [...s.breakdown].sort((a, b) => b[standoutDmgMode] - a[standoutDmgMode]);
+      const maxPct = Math.max(...sortedDmg.map((d) => d[standoutDmgMode]), 1);
+
+      detailEl.innerHTML = `
+        <div class="spec-hero" style="--spec-color:${s.color}">
+          <div>
+            <h3>${s.player} — ${s.classZh}</h3>
+            <div class="spec-hero-sub">${s.heroTalent} · ${s.dungeon}（${s.date}，分數 ${s.score}）· 全程 ${fmtK(s.overallDps)} DPS · 死 ${s.deaths} / 斷法 ${s.interrupts}</div>
+            <p class="spec-summary-text">${s.summary}</p>
+            <div class="cast-pill-list">
+              ${s.keyCasts.map((c) => `<span class="cast-pill">${c}</span>`).join("")}
+            </div>
+          </div>
+          <div>
+            <div class="stat-bars">
+              ${statList
+                .map(
+                  (st) => `
+                <div class="stat-row">
+                  <span>${st.label}</span>
+                  <div class="bar-track">
+                    <div class="bar-fill" style="width:${((st.val / maxStat) * 100).toFixed(1)}%;background:${st.col}"></div>
+                  </div>
+                  <span class="mono-right">${st.val}</span>
+                </div>`
+                )
+                .join("")}
+            </div>
+          </div>
+        </div>
+
+        <div class="two-col-grid">
+          <div class="panel">
+            <div class="panel-header">
+              <h3>核心傷害占比</h3>
+              <div class="pill-toggle" id="standout-dmg-toggle">
+                <button type="button" data-mode="total" class="${standoutDmgMode === "total" ? "active" : ""}">全程</button>
+                <button type="button" data-mode="boss" class="${standoutDmgMode === "boss" ? "active" : ""}">Boss 單體</button>
+                <button type="button" data-mode="trash" class="${standoutDmgMode === "trash" ? "active" : ""}">小怪 AoE</button>
+              </div>
+            </div>
+            <div class="dmg-table">
+              ${sortedDmg
+                .map((d) => {
+                  const val = d[standoutDmgMode];
+                  const width = Math.max(3, (val / maxPct) * 100);
+                  return `
+                  <div class="dmg-row">
+                    <div class="dmg-name" title="${d.name}">${d.name}</div>
+                    <div class="bar-track">
+                      <div class="bar-fill" style="width:${width.toFixed(1)}%;background:${s.color}"></div>
+                    </div>
+                    <div class="dmg-pct">${val.toFixed(1)}%</div>
+                    <div class="dmg-extra">爆擊 ${d.crit}% · 均 ${fmtK(d.avg)}</div>
+                  </div>`;
+                })
+                .join("")}
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h3>${s.openerTitle}</h3>
+              <span class="badge-muted">實戰起手</span>
+            </div>
+            <div class="cast-flow">
+              ${s.opener
+                .map(
+                  (st, idx) => `
+                <div class="cast-step ${st.type}">
+                  <span class="cast-time">${st.t}</span>
+                  <span class="cast-skill">${st.skill}</span>
+                </div>
+                ${idx < s.opener.length - 1 ? '<span class="cast-arrow">→</span>' : ""}`
+                )
+                .join("")}
+            </div>
+            <ul class="tips-list" style="margin-bottom:0">
+              ${s.tips.map((t) => `<li>${t}</li>`).join("")}
+            </ul>
+          </div>
+        </div>
+      `;
+
+      detailEl.querySelectorAll("#standout-dmg-toggle button").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          standoutDmgMode = btn.dataset.mode;
+          renderStandoutDetail();
+        });
+      });
+    }
+
+    renderStandoutsGrid();
+    renderStandoutDetail();
+  }
 })();

@@ -934,6 +934,97 @@ body {
   text-align: right;
 }
 
+/* Standouts Hall of Fame */
+.standouts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+  gap: 14px;
+  margin-bottom: 22px;
+}
+
+.standout-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--s-color);
+  border-radius: var(--radius);
+  padding: 16px 18px;
+  cursor: pointer;
+  transition: transform 0.16s, border-color 0.16s, background 0.16s;
+}
+
+.standout-card:hover {
+  transform: translateY(-2px);
+  background: var(--card-hover);
+}
+
+.standout-card.active {
+  background: var(--s-bg);
+  border-color: var(--s-color);
+  box-shadow: 0 0 0 1px var(--s-color) inset;
+}
+
+.standout-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 8px;
+}
+
+.standout-name {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--s-color);
+}
+
+.standout-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.standout-dps {
+  font-family: var(--font-mono);
+  font-size: 20px;
+  font-weight: 700;
+  text-align: right;
+}
+
+.standout-highlight {
+  font-size: 12.5px;
+  color: var(--gold);
+  margin-bottom: 10px;
+}
+
+.standout-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.standout-tag {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.05);
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.cast-pill-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.cast-pill {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 5px 10px;
+}
+
 /* Footer */
 .footer {
   border-top: 1px solid var(--border);
