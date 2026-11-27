@@ -5,7 +5,7 @@
   let activeRunId = db.runs[0].id;
   let activeDpsKey = "dps0";
   let activeDmgMode = "total"; // total | boss | trash
-  let activeBurstMode = "boss"; // boss | trash
+  let activeBurstIdx = null; // index into d.burstWindows
   let activeBossIdx = 0;
   let showAllMode = true;
   let currentTimeSec = 0;
@@ -46,6 +46,7 @@
     activeRunId = runId;
     const run = getRun();
     activeDpsKey = run.dps.some((d) => d.key === dpsKey) ? dpsKey : (run.dps[0] ? run.dps[0].key : "dps0");
+    activeBurstIdx = null;
     activeBossIdx = 0;
     showAllMode = true;
     currentTimeSec = 0;
@@ -236,6 +237,7 @@
     tabsEl.querySelectorAll("button").forEach((btn) => {
       btn.addEventListener("click", () => {
         activeDpsKey = btn.dataset.dkey;
+        activeBurstIdx = null;
         renderSpecTabs();
         renderSpecContent();
       });
@@ -332,11 +334,8 @@
 
         <div class="panel">
           <div class="panel-header">
-            <h3>實戰大爆發手順（以主大招為 0.0s）</h3>
-            <div class="pill-toggle" id="burst-mode-toggle">
-              <button type="button" data-bmode="boss" class="${activeBurstMode === "boss" ? "active" : ""}">王戰主爆發</button>
-              <button type="button" data-bmode="trash" class="${activeBurstMode === "trash" ? "active" : ""}">小怪主爆發</button>
-            </div>
+            <h3>全場主爆發手順（點擊下方任一王/波次切換）</h3>
+            <span class="badge-muted">主大招：${d.primaryCd || "—"}</span>
           </div>
           ${renderBurstPanel(d)}
         </div>
@@ -349,27 +348,47 @@
       });
     });
 
-    contentEl.querySelectorAll("#burst-mode-toggle button").forEach((btn) => {
+    contentEl.querySelectorAll(".cd-tl-chip").forEach((btn) => {
       btn.addEventListener("click", () => {
-        activeBurstMode = btn.dataset.bmode;
+        activeBurstIdx = Number(btn.dataset.widx);
         renderSpecContent();
       });
     });
   }
 
   function renderBurstPanel(d) {
-    const win = activeBurstMode === "boss" ? (d.bossBurst || d.trashBurst) : (d.trashBurst || d.bossBurst);
-    const tl = d.burstTimeline || [];
+    const wins = d.burstWindows || [];
+    if (!wins.length) {
+      return `<div class="burst-context-box">本場未偵測到該職業的主大招施放紀錄</div>`;
+    }
+    const selIdx = activeBurstIdx !== null && wins.some((w) => w.idx === activeBurstIdx)
+      ? activeBurstIdx
+      : (d.defaultBurstIdx ?? wins[0].idx);
+    const win = wins.find((w) => w.idx === selIdx) || wins[0];
 
-    const contextHtml = win
-      ? `<div class="burst-context-box">
-           <div>
-             <strong>主大招：${win.cdName}</strong>
-             <span class="burst-where">發動於 ${win.where}（副本 ${win.time}）</span>
-           </div>
-           ${win.paired && win.paired.length ? `<div class="burst-paired">同步開啟：${win.paired.map((p) => `<span>${p}</span>`).join("")}</div>` : ""}
-         </div>`
-      : `<div class="burst-context-box">本場未偵測到該模式的主爆發窗口</div>`;
+    const tlHtml = `
+      <div class="cd-timeline-block" style="margin-top:0;padding-top:0;border-top:none;margin-bottom:14px">
+        <div class="cd-timeline-title">選擇要檢視的爆發（共 ${wins.length} 次 — 金邊為 Boss 戰，點任意一場即時切換手順）：</div>
+        <div class="cd-timeline-chips">
+          ${wins
+            .map(
+              (ev) => `
+            <button type="button" class="cd-tl-chip ${ev.isBoss ? "is-boss" : ""} ${ev.idx === win.idx ? "selected" : ""}" data-widx="${ev.idx}">
+              <strong>${ev.time}</strong> ${ev.where}${ev.paired.length ? ` <em>+${ev.paired.length}同步</em>` : ""}
+            </button>`
+            )
+            .join("")}
+        </div>
+      </div>`;
+
+    const contextHtml = `
+      <div class="burst-context-box">
+        <div>
+          <strong>主大招：${win.cdName}</strong>
+          <span class="burst-where">發動於 ${win.where}（副本 ${win.time}）</span>
+        </div>
+        ${win.paired && win.paired.length ? `<div class="burst-paired">同步開啟：${win.paired.map((p) => `<span>${p}</span>`).join("")}</div>` : ""}
+      </div>`;
 
     const legendHtml = `
       <div class="phase-legend">
@@ -378,38 +397,21 @@
         <span class="phase-dot cast">爆發窗口內傾瀉（+14s）</span>
       </div>`;
 
-    const flowHtml = win && win.steps && win.steps.length
-      ? `<div class="cast-flow">
-          ${win.steps
-            .map(
-              (st, idx) => `
-            <div class="cast-step phase-${st.phase}">
-              <span class="cast-time">${st.t}</span>
-              <span class="cast-skill">${st.skill}</span>
-            </div>
-            ${idx < win.steps.length - 1 ? '<span class="cast-arrow">→</span>' : ""}`
-            )
-            .join("")}
-        </div>`
-      : "";
+    const flowHtml = `
+      <div class="cast-flow" style="margin-bottom:0">
+        ${win.steps
+          .map(
+            (st, idx) => `
+          <div class="cast-step phase-${st.phase}">
+            <span class="cast-time">${st.t}</span>
+            <span class="cast-skill">${st.skill}</span>
+          </div>
+          ${idx < win.steps.length - 1 ? '<span class="cast-arrow">→</span>' : ""}`
+          )
+          .join("")}
+      </div>`;
 
-    const tlHtml = tl.length
-      ? `<div class="cd-timeline-block">
-           <div class="cd-timeline-title">全場「${d.primaryCd}」施放軸（共 ${tl.length} 次 — 可看哪些王是開怪就開、哪些王是延後開）</div>
-           <div class="cd-timeline-chips">
-             ${tl
-               .map(
-                 (ev) => `
-               <span class="cd-tl-chip ${ev.isBoss ? "is-boss" : ""}">
-                 <strong>${ev.time}</strong> ${ev.where}${ev.paired.length ? ` <em>+${ev.paired.length}同步</em>` : ""}
-               </span>`
-               )
-               .join("")}
-           </div>
-         </div>`
-      : "";
-
-    return contextHtml + legendHtml + flowHtml + tlHtml;
+    return tlHtml + contextHtml + legendHtml + flowHtml;
   }
 
   // ===== 4. Boss 2D Positioning Analysis =====

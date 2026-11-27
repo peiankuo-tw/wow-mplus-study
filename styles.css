@@ -1321,14 +1321,32 @@ body {
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--border);
   border-radius: 7px;
-  padding: 4px 8px;
+  padding: 5px 9px;
   color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.cd-tl-chip:hover {
+  border-color: rgba(255, 255, 255, 0.35);
+  color: var(--text);
 }
 
 .cd-tl-chip.is-boss {
   border-color: rgba(226, 183, 101, 0.4);
   background: rgba(226, 183, 101, 0.09);
   color: var(--text);
+}
+
+.cd-tl-chip.selected {
+  background: var(--gold);
+  border-color: var(--gold);
+  color: #14110a;
+  font-weight: 700;
+}
+
+.cd-tl-chip.selected em {
+  color: #14110a;
 }
 
 .cd-tl-chip em {
