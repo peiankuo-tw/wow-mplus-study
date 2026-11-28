@@ -22,7 +22,8 @@
         <a href="#run-overview">副本總覽</a>
         <a href="#spec-deep-dive">職業拆解</a>
         <a href="#positioning">2D 站位</a>
-        <a href="#hall-of-fame">全紀錄亮眼高手</a>
+        <a href="#hall-of-fame">高手名鑑</a>
+        <a href="#compare">雙人對比</a>
         <a href="#principles">共通心法</a>
       </nav>
     </div>
@@ -157,11 +158,42 @@
       </div>
     </section>
 
-    <!-- Principles Section -->
-    <section class="section" id="principles">
+    <!-- Player vs Player Comparator -->
+    <section class="section" id="compare">
       <div class="container">
         <div class="section-head">
-          <h2>五、高層大秘境共通的底層心法</h2>
+          <h2>五、跨場次雙人實戰比對（DPS / CPM / 屬性 / 傷害占比）</h2>
+          <p>任選全站兩筆實戰紀錄並排比較（支援一鍵篩選同專精），直觀看出<strong>有效戰鬥時間、戰鬥中 CPM、招式施放頻率、副屬性配裝與傷害占比</strong>差異。</p>
+        </div>
+
+        <div class="cmp-controls panel">
+          <div class="cmp-filter-row">
+            <span class="cmp-filter-label">同專精快速篩選：</span>
+            <div class="cmp-spec-filters" id="cmp-spec-filters"></div>
+          </div>
+
+          <div class="cmp-picker-row">
+            <div class="cmp-picker-box">
+              <label for="cmp-select-a" class="cmp-picker-label">玩家 A（基準）</label>
+              <select id="cmp-select-a" class="cmp-select"></select>
+            </div>
+            <button type="button" id="cmp-swap-btn" class="cmp-swap-btn" title="對調 A 與 B">⇄</button>
+            <div class="cmp-picker-box">
+              <label for="cmp-select-b" class="cmp-picker-label">玩家 B（對照）</label>
+              <select id="cmp-select-b" class="cmp-select"></select>
+            </div>
+          </div>
+        </div>
+
+        <div id="cmp-body"></div>
+      </div>
+    </section>
+
+    <!-- Principles Section -->
+    <section class="section section-alt" id="principles">
+      <div class="container">
+        <div class="section-head">
+          <h2>六、高層大秘境共通的底層心法</h2>
           <p>從跨副本 14 大專精實戰紀錄歸納出的四個共通紀律。</p>
         </div>
         <div class="principles-grid" id="principles-grid"></div>

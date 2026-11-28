@@ -281,7 +281,7 @@
             ${autoTips.map((t) => `<li>${t}</li>`).join("")}
           </ul>
           <div class="cast-pill-list">
-            ${d.topCasts.map((c) => `<span class="cast-pill">${c.name} ${c.count}次 (${c.cpm}/m)</span>`).join("")}
+            ${d.topCasts.slice(0, 8).map((c) => `<span class="cast-pill">${c.name} ${c.count}次 (${c.cpm}/m)</span>`).join("")}
           </div>
         </div>
         <div>
@@ -713,8 +713,386 @@
     return `rgba(${r}, ${g}, ${b}, ${alpha})`;
   }
 
+  // ===== 6. Cross-Run Player vs Player Comparator =====
+  const allEntries = [];
+  db.runs.forEach((r) => {
+    r.dps.forEach((d) => {
+      allEntries.push({
+        uid: `${r.id}::${d.key}`,
+        runId: r.id,
+        dpsKey: d.key,
+        run: r,
+        d,
+      });
+    });
+  });
+
+  let cmpSpecFilter = "ALL";
+  let cmpUidA = null;
+  let cmpUidB = null;
+  let cmpCpmMode = "activeCpm"; // activeCpm | cpm
+  let cmpDmgMode = "total"; // total | boss | trash
+
+  function getFilteredEntries() {
+    return cmpSpecFilter === "ALL"
+      ? allEntries
+      : allEntries.filter((e) => e.d.specId === cmpSpecFilter);
+  }
+
+  function initCompare() {
+    const filterWrap = document.getElementById("cmp-spec-filters");
+    const selA = document.getElementById("cmp-select-a");
+    const selB = document.getElementById("cmp-select-b");
+    const swapBtn = document.getElementById("cmp-swap-btn");
+    if (!filterWrap || !selA || !selB) return;
+
+    // Count specs with >= 2 records for quick same-spec filter
+    const specMap = new Map();
+    allEntries.forEach((e) => {
+      const sp = e.d.specId;
+      if (!specMap.has(sp)) specMap.set(sp, { specId: sp, classZh: e.d.classZh, color: e.d.color, count: 0 });
+      specMap.get(sp).count++;
+    });
+    const multiSpecs = Array.from(specMap.values())
+      .filter((s) => s.count >= 2)
+      .sort((a, b) => b.count - a.count);
+
+    // Default to Frost DK if present with >= 2 records, else first multi-spec
+    if (multiSpecs.some((s) => s.specId === "251")) {
+      cmpSpecFilter = "251";
+    } else if (multiSpecs.length) {
+      cmpSpecFilter = multiSpecs[0].specId;
+    }
+
+    function renderFilterPills() {
+      const pills = [
+        `<button type="button" class="cmp-filter-pill ${cmpSpecFilter === "ALL" ? "active" : ""}" data-sp="ALL">全部 (${allEntries.length})</button>`,
+        ...multiSpecs.map(
+          (s) =>
+            `<button type="button" class="cmp-filter-pill ${cmpSpecFilter === s.specId ? "active" : ""}" data-sp="${s.specId}" style="--pill-col:${s.color}"><span class="hub-dot" style="background:${s.color}"></span>${s.classZh} (${s.count})</button>`
+        ),
+      ];
+      filterWrap.innerHTML = pills.join("");
+      filterWrap.querySelectorAll("button").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          cmpSpecFilter = btn.dataset.sp;
+          populateSelects(true);
+          renderFilterPills();
+          renderCompare();
+        });
+      });
+    }
+
+    function populateSelects(resetSelection = false) {
+      const list = getFilteredEntries().sort((a, b) => b.d.overallDps - a.d.overallDps);
+      if (!list.length) return;
+      if (resetSelection || !list.some((x) => x.uid === cmpUidA)) {
+        cmpUidA = list[0].uid;
+      }
+      if (resetSelection || !list.some((x) => x.uid === cmpUidB)) {
+        cmpUidB = list[list.length > 1 ? list.length - 1 : 0].uid;
+      }
+      const opts = list
+        .map(
+          (e) =>
+            `<option value="${e.uid}">[${e.d.classZh}] ${e.d.player} · +${e.run.level} ${e.run.dungeon} (${fmtK(e.d.overallDps)} DPS)</option>`
+        )
+        .join("");
+      selA.innerHTML = opts;
+      selB.innerHTML = opts;
+      selA.value = cmpUidA;
+      selB.value = cmpUidB;
+    }
+
+    selA.addEventListener("change", () => {
+      cmpUidA = selA.value;
+      renderCompare();
+    });
+    selB.addEventListener("change", () => {
+      cmpUidB = selB.value;
+      renderCompare();
+    });
+    swapBtn.addEventListener("click", () => {
+      const tmp = cmpUidA;
+      cmpUidA = cmpUidB;
+      cmpUidB = tmp;
+      selA.value = cmpUidA;
+      selB.value = cmpUidB;
+      renderCompare();
+    });
+
+    renderFilterPills();
+    populateSelects(true);
+    renderCompare();
+  }
+
+  function renderCompare() {
+    const body = document.getElementById("cmp-body");
+    if (!body) return;
+    const entA = allEntries.find((e) => e.uid === cmpUidA);
+    const entB = allEntries.find((e) => e.uid === cmpUidB);
+    if (!entA || !entB) return;
+
+    const a = entA.d;
+    const b = entB.d;
+    const colA = "#3fc7eb";
+    const colB = "#f59e0b";
+
+    const fmtDiff = (va, vb, unit = "", lowerBetter = false) => {
+      const diff = va - vb;
+      if (Math.abs(diff) < 0.05) return `<span class="cmp-diff neutral">持平</span>`;
+      const good = lowerBetter ? diff < 0 : diff > 0;
+      const sign = diff > 0 ? "+" : "";
+      let txt = `${sign}${Number.isInteger(diff) ? diff : diff.toFixed(1)}${unit}`;
+      if (unit === "k") txt = `${sign}${(diff / 1e3).toFixed(1)}k`;
+      if (unit === "M") txt = `${sign}${(diff / 1e6).toFixed(1)}M`;
+      return `<span class="cmp-diff ${good ? "pos" : "neg"}">A ${txt}</span>`;
+    };
+
+    const kpiRows = [
+      { label: "全程 DPS", va: a.overallDps, vb: b.overallDps, fa: fmtK(a.overallDps), fb: fmtK(b.overallDps), unit: "k" },
+      { label: "Boss 戰 DPS", va: a.bossDps, vb: b.bossDps, fa: fmtK(a.bossDps), fb: fmtK(b.bossDps), unit: "k" },
+      { label: "總傷害量", va: a.totalDmg, vb: b.totalDmg, fa: fmtM(a.totalDmg), fb: fmtM(b.totalDmg), unit: "M" },
+      { label: "有效戰鬥時間占比", va: a.activePct || 0, vb: b.activePct || 0, fa: `${(a.activePct || 0).toFixed(1)}%`, fb: `${(b.activePct || 0).toFixed(1)}%`, unit: "%" },
+      { label: "戰鬥中總 CPM", va: a.activeCpm || 0, vb: b.activeCpm || 0, fa: `${(a.activeCpm || 0).toFixed(1)}/m`, fb: `${(b.activeCpm || 0).toFixed(1)}/m`, unit: "/m" },
+      { label: "全程總 CPM", va: a.wholeCpm || 0, vb: b.wholeCpm || 0, fa: `${(a.wholeCpm || 0).toFixed(1)}/m`, fb: `${(b.wholeCpm || 0).toFixed(1)}/m`, unit: "/m" },
+      { label: "有效斷法次數", va: a.interrupts, vb: b.interrupts, fa: `${a.interrupts} 次`, fb: `${b.interrupts} 次`, unit: "次" },
+      { label: "陣亡次數", va: a.deaths, vb: b.deaths, fa: `${a.deaths} 次`, fb: `${b.deaths} 次`, unit: "次", lowerBetter: true },
+    ];
+
+    const kpiHtml = kpiRows
+      .map((row) => {
+        const mx = Math.max(row.va, row.vb, 1);
+        const wa = Math.max(3, (row.va / mx) * 100);
+        const wb = Math.max(3, (row.vb / mx) * 100);
+        return `
+        <div class="cmp-dual-row">
+          <div class="cmp-metric-lbl">${row.label}</div>
+          <div class="cmp-dual-bars">
+            <div class="cmp-side-a">
+              <span class="mono-right" style="color:${colA}">${row.fa}</span>
+              <div class="bar-track cmp-track-rev"><div class="bar-fill" style="width:${wa.toFixed(1)}%;background:${colA}"></div></div>
+            </div>
+            <div class="cmp-side-b">
+              <div class="bar-track"><div class="bar-fill" style="width:${wb.toFixed(1)}%;background:${colB}"></div></div>
+              <span class="mono-right" style="color:${colB}">${row.fb}</span>
+            </div>
+          </div>
+          <div class="cmp-diff-col">${fmtDiff(row.va, row.vb, row.unit, row.lowerBetter)}</div>
+        </div>`;
+      })
+      .join("");
+
+    // Stats comparison
+    const stA = a.stats || {};
+    const stB = b.stats || {};
+    const statDefs = [
+      { k: "crit", label: "致命一擊" },
+      { k: "haste", label: "加速" },
+      { k: "mastery", label: "精通" },
+      { k: "vers", label: "臨機應變" },
+      { k: "avoidance", label: "迴避" },
+      { k: "leech", label: "汲取" },
+    ];
+    const maxStatVal = Math.max(...statDefs.flatMap((s) => [stA[s.k] || 0, stB[s.k] || 0]), 1);
+    const statsHtml = statDefs
+      .map((s) => {
+        const va = stA[s.k] || 0;
+        const vb = stB[s.k] || 0;
+        return `
+        <div class="cmp-stat-row">
+          <span class="cmp-stat-name">${s.label}</span>
+          <div class="cmp-stat-bars">
+            <div class="cmp-stat-line"><div class="bar-track"><div class="bar-fill" style="width:${((va / maxStatVal) * 100).toFixed(1)}%;background:${colA}"></div></div><span class="mono-right" style="color:${colA}">${va}</span></div>
+            <div class="cmp-stat-line"><div class="bar-track"><div class="bar-fill" style="width:${((vb / maxStatVal) * 100).toFixed(1)}%;background:${colB}"></div></div><span class="mono-right" style="color:${colB}">${vb}</span></div>
+          </div>
+          <div class="cmp-diff-col">${fmtDiff(va, vb)}</div>
+        </div>`;
+      })
+      .join("");
+
+    // Burst alignment summary
+    const burstSummary = (dObj) => {
+      const wins = dObj.burstWindows || [];
+      const synced = wins.filter((w) => w.paired && w.paired.length > 0).length;
+      const pct = wins.length ? Math.round((synced / wins.length) * 100) : 0;
+      return { cd: dObj.primaryCd || "—", count: wins.length, synced, pct };
+    };
+    const bA = burstSummary(a);
+    const bB = burstSummary(b);
+
+    // Merged Spell CPM comparison
+    const castMap = new Map();
+    (a.topCasts || []).forEach((c) => {
+      castMap.set(c.name, { name: c.name, aVal: c[cmpCpmMode] ?? c.cpm, aCnt: c.count, bVal: 0, bCnt: 0 });
+    });
+    (b.topCasts || []).forEach((c) => {
+      if (!castMap.has(c.name)) castMap.set(c.name, { name: c.name, aVal: 0, aCnt: 0, bVal: c[cmpCpmMode] ?? c.cpm, bCnt: c.count });
+      else {
+        const o = castMap.get(c.name);
+        o.bVal = c[cmpCpmMode] ?? c.cpm;
+        o.bCnt = c.count;
+      }
+    });
+    const mergedCasts = Array.from(castMap.values())
+      .sort((x, y) => Math.max(y.aVal, y.bVal) - Math.max(x.aVal, x.bVal))
+      .slice(0, 14);
+    const maxCpm = Math.max(...mergedCasts.flatMap((c) => [c.aVal, c.bVal]), 1);
+
+    const cpmHtml = mergedCasts
+      .map((c) => {
+        const wa = c.aVal > 0 ? Math.max(3, (c.aVal / maxCpm) * 100) : 0;
+        const wb = c.bVal > 0 ? Math.max(3, (c.bVal / maxCpm) * 100) : 0;
+        return `
+        <div class="cmp-skill-row">
+          <div class="cmp-skill-name" title="${c.name}">${c.name}</div>
+          <div class="cmp-stat-bars">
+            <div class="cmp-stat-line"><div class="bar-track"><div class="bar-fill" style="width:${wa.toFixed(1)}%;background:${colA}"></div></div><span class="mono-right" style="color:${colA}">${c.aVal.toFixed(1)}/m</span></div>
+            <div class="cmp-stat-line"><div class="bar-track"><div class="bar-fill" style="width:${wb.toFixed(1)}%;background:${colB}"></div></div><span class="mono-right" style="color:${colB}">${c.bVal.toFixed(1)}/m</span></div>
+          </div>
+          <div class="cmp-diff-col">${fmtDiff(c.aVal, c.bVal, "/m")}</div>
+        </div>`;
+      })
+      .join("");
+
+    // Merged Damage Breakdown comparison
+    const dmgMap = new Map();
+    (a.breakdown || []).forEach((item) => {
+      dmgMap.set(item.name, { name: item.name, aPct: item[cmpDmgMode] || 0, aAvg: item.avg || 0, bPct: 0, bAvg: 0 });
+    });
+    (b.breakdown || []).forEach((item) => {
+      if (!dmgMap.has(item.name)) dmgMap.set(item.name, { name: item.name, aPct: 0, aAvg: 0, bPct: item[cmpDmgMode] || 0, bAvg: item.avg || 0 });
+      else {
+        const o = dmgMap.get(item.name);
+        o.bPct = item[cmpDmgMode] || 0;
+        o.bAvg = item.avg || 0;
+      }
+    });
+    const mergedDmg = Array.from(dmgMap.values())
+      .sort((x, y) => Math.max(y.aPct, y.bPct) - Math.max(x.aPct, x.bPct))
+      .slice(0, 12);
+    const maxDmgPct = Math.max(...mergedDmg.flatMap((x) => [x.aPct, x.bPct]), 1);
+
+    const dmgHtml = mergedDmg
+      .map((item) => {
+        const wa = item.aPct > 0 ? Math.max(3, (item.aPct / maxDmgPct) * 100) : 0;
+        const wb = item.bPct > 0 ? Math.max(3, (item.bPct / maxDmgPct) * 100) : 0;
+        return `
+        <div class="cmp-skill-row">
+          <div class="cmp-skill-name" title="${item.name}">${item.name}</div>
+          <div class="cmp-stat-bars">
+            <div class="cmp-stat-line"><div class="bar-track"><div class="bar-fill" style="width:${wa.toFixed(1)}%;background:${colA}"></div></div><span class="mono-right" style="color:${colA}">${item.aPct.toFixed(1)}%</span></div>
+            <div class="cmp-stat-line"><div class="bar-track"><div class="bar-fill" style="width:${wb.toFixed(1)}%;background:${colB}"></div></div><span class="mono-right" style="color:${colB}">${item.bPct.toFixed(1)}%</span></div>
+          </div>
+          <div class="cmp-diff-col">${fmtDiff(item.aPct, item.bPct, "%")}</div>
+        </div>`;
+      })
+      .join("");
+
+    body.innerHTML = `
+      <div class="cmp-vs-header">
+        <div class="cmp-vs-card" style="--side-col:${colA}">
+          <div class="cmp-vs-badge">玩家 A（藍）</div>
+          <div class="cmp-vs-name" style="color:${a.color}">${a.player}</div>
+          <div class="cmp-vs-meta">${a.classZh} · ${a.heroTalent}</div>
+          <div class="cmp-vs-run">+${entA.run.level} ${entA.run.dungeon}（${entA.run.clearTime}）</div>
+          <button type="button" class="cmp-jump-btn" data-run="${entA.runId}" data-dps="${entA.dpsKey}">進此場拆解 ↗</button>
+        </div>
+        <div class="cmp-vs-divider">VS</div>
+        <div class="cmp-vs-card" style="--side-col:${colB}">
+          <div class="cmp-vs-badge">玩家 B（橘）</div>
+          <div class="cmp-vs-name" style="color:${b.color}">${b.player}</div>
+          <div class="cmp-vs-meta">${b.classZh} · ${b.heroTalent}</div>
+          <div class="cmp-vs-run">+${entB.run.level} ${entB.run.dungeon}（${entB.run.clearTime}）</div>
+          <button type="button" class="cmp-jump-btn" data-run="${entB.runId}" data-dps="${entB.dpsKey}">進此場拆解 ↗</button>
+        </div>
+      </div>
+
+      <div class="panel" style="margin-bottom:18px">
+        <div class="panel-header">
+          <h3>核心戰績與戰鬥效率對比</h3>
+          <span class="badge-muted">差值以 A 相對於 B 計算</span>
+        </div>
+        <div class="cmp-dual-list">${kpiHtml}</div>
+      </div>
+
+      <div class="two-col-grid" style="margin-bottom:18px">
+        <div class="panel">
+          <div class="panel-header">
+            <h3>招式施放頻率（CPM）對比</h3>
+            <div class="pill-toggle" id="cmp-cpm-toggle">
+              <button type="button" data-mode="activeCpm" class="${cmpCpmMode === "activeCpm" ? "active" : ""}">戰鬥中 CPM</button>
+              <button type="button" data-mode="cpm" class="${cmpCpmMode === "cpm" ? "active" : ""}">全程 CPM</button>
+            </div>
+          </div>
+          <div class="cmp-skill-list">${cpmHtml}</div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h3>傷害占比明細對比</h3>
+            <div class="pill-toggle" id="cmp-dmg-toggle">
+              <button type="button" data-mode="total" class="${cmpDmgMode === "total" ? "active" : ""}">全程</button>
+              <button type="button" data-mode="boss" class="${cmpDmgMode === "boss" ? "active" : ""}">Boss</button>
+              <button type="button" data-mode="trash" class="${cmpDmgMode === "trash" ? "active" : ""}">小怪</button>
+            </div>
+          </div>
+          <div class="cmp-skill-list">${dmgHtml}</div>
+        </div>
+      </div>
+
+      <div class="two-col-grid">
+        <div class="panel">
+          <div class="panel-header">
+            <h3>副屬性與第三屬性配裝對比</h3>
+            <span class="badge-muted">點數比較</span>
+          </div>
+          <div class="cmp-skill-list">${statsHtml}</div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h3>主爆發窗口與同步率對比</h3>
+            <span class="badge-muted">飾品 / 藥水 / 嗜血對齊</span>
+          </div>
+          <div class="cmp-burst-grid">
+            <div class="cmp-burst-card" style="border-left:3px solid ${colA}">
+              <div class="cmp-burst-who" style="color:${colA}">${a.player} · ${bA.cd}</div>
+              <div class="cmp-burst-num">${bA.count} 次爆發</div>
+              <div class="cmp-burst-sub">有同步資源：${bA.synced} 次（${bA.pct}%）</div>
+            </div>
+            <div class="cmp-burst-card" style="border-left:3px solid ${colB}">
+              <div class="cmp-burst-who" style="color:${colB}">${b.player} · ${bB.cd}</div>
+              <div class="cmp-burst-num">${bB.count} 次爆發</div>
+              <div class="cmp-burst-sub">有同步資源：${bB.synced} 次（${bB.pct}%）</div>
+            </div>
+          </div>
+        </div>
+      </div>`;
+
+    body.querySelectorAll(".cmp-jump-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        history.replaceState(null, "", `#run=${btn.dataset.run}&dps=${btn.dataset.dps}`);
+        selectRun(btn.dataset.run, btn.dataset.dps, "spec-deep-dive");
+      });
+    });
+    body.querySelectorAll("#cmp-cpm-toggle button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        cmpCpmMode = btn.dataset.mode;
+        renderCompare();
+      });
+    });
+    body.querySelectorAll("#cmp-dmg-toggle button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        cmpDmgMode = btn.dataset.mode;
+        renderCompare();
+      });
+    });
+  }
+
   renderDungeonHub();
   renderActiveRun();
   renderHallOfFame();
+  initCompare();
   renderPrinciples();
 })();
