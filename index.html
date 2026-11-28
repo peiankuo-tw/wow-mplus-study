@@ -54,10 +54,14 @@
 
         <div class="section-head">
           <h2>一、本場副本戰況總覽與分王對比</h2>
-          <p>點擊任一位 DPS 卡片可直接跳到該玩家的傷害占比與起手循環拆解。</p>
+          <p>已依職責分類：上方為三位 DPS，下方為坦克與治療核心表現，點擊任一卡片可直接跳至對應職責的深度拆解。</p>
         </div>
 
+        <div class="role-sub-label">⚔️ 輸出表現（DPS）</div>
         <div class="dps-cards-grid" id="overview-dps-cards"></div>
+
+        <div class="role-sub-label" style="margin-top:16px">🛡️ 坦克與 💚 治療核心表現</div>
+        <div class="support-cards-grid" id="overview-support-cards"></div>
 
         <div class="two-col-grid">
           <div class="panel">
@@ -83,10 +87,11 @@
     <section class="section section-alt" id="spec-deep-dive">
       <div class="container">
         <div class="section-head">
-          <h2 id="spec-section-title">二、本場三位 DPS 深度拆解</h2>
-          <p>切換玩家分頁，可即時切換「全程 / Boss 單體 / 小怪 AoE」傷害占比、關鍵施法統計與一王真實施法起手。</p>
+          <h2 id="spec-section-title">二、本場角色深度拆解（輸出 / 坦克 / 治療分類檢視）</h2>
+          <p>先選擇職責分類（DPS／坦克／治療），再檢視傷害或治療占比、有效 CPM、減傷與爆發大招時間軸。</p>
         </div>
 
+        <div class="role-cat-tabs" id="role-category-tabs" role="tablist"></div>
         <div class="spec-tabs" id="spec-tabs" role="tablist"></div>
         <div id="spec-content" class="spec-content"></div>
       </div>
@@ -150,10 +155,11 @@
     <section class="section section-alt" id="hall-of-fame">
       <div class="container">
         <div class="section-head">
-          <h2>四、全紀錄亮眼高手名鑑（14 大專精 TOP 標竿）</h2>
-          <p>跨 14 場實戰紀錄挑出每個專精的最高表現。點擊任一張高手卡片，會<strong>直接反向切換至該高手所屬副本並鎖定他的詳細拆解與站位表現</strong>！</p>
+          <h2>四、全紀錄亮眼高手名鑑（依輸出 / 坦克 / 治療分類）</h2>
+          <p>跨 14 場實戰紀錄依職責分開整理各專精標竿，互不混雜。點擊任一張卡片可<strong>直接跳回該場次並鎖定對應職責視角</strong>！</p>
         </div>
 
+        <div class="role-cat-tabs" id="hof-role-tabs" role="tablist"></div>
         <div class="standouts-grid" id="hall-of-fame-grid"></div>
       </div>
     </section>
@@ -167,6 +173,11 @@
         </div>
 
         <div class="cmp-controls panel">
+          <div class="cmp-filter-row">
+            <span class="cmp-filter-label">職責分類：</span>
+            <div class="role-cat-tabs" id="cmp-role-tabs" style="margin-bottom:0"></div>
+          </div>
+
           <div class="cmp-filter-row">
             <span class="cmp-filter-label">同專精快速篩選：</span>
             <div class="cmp-spec-filters" id="cmp-spec-filters"></div>

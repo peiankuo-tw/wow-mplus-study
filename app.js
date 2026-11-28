@@ -3,16 +3,19 @@
   if (!db || !db.runs || !db.runs.length) return;
 
   let activeRunId = db.runs[0].id;
+  let activeRoleTab = "dps"; // dps | tank | heal
   let activeDpsKey = "dps0";
   let activeDmgMode = "total"; // total | boss | trash
+  let activeBreakdownKind = "dmg"; // dmg | heal (for tank/heal view)
   let activeBurstIdx = null; // index into d.burstWindows
   let activeBossIdx = 0;
+  let hofRoleTab = "dps"; // dps | tank | heal
   let showAllMode = true;
   let currentTimeSec = 0;
   let playTimer = null;
   let visibleEnts = { boss: true, tank: true, heal: true, dps0: true, dps1: true, dps2: true };
 
-  // Support deep link hash like #run=fang-18&dps=dps0
+  // Support deep link hash like #run=fang-18&dps=dps0 or #run=fang-18&dps=tank
   function readHash() {
     const h = window.location.hash.replace(/^#/, "");
     const params = new URLSearchParams(h);
@@ -20,7 +23,13 @@
     const dk = params.get("dps");
     if (rid && db.runs.some((r) => r.id === rid)) {
       activeRunId = rid;
-      if (dk) activeDpsKey = dk;
+      if (dk === "tank" || dk === "heal") {
+        activeRoleTab = dk;
+        activeBreakdownKind = dk === "heal" ? "heal" : "dmg";
+      } else if (dk) {
+        activeRoleTab = "dps";
+        activeDpsKey = dk;
+      }
     }
   }
   readHash();
@@ -45,7 +54,17 @@
     stopPlay();
     activeRunId = runId;
     const run = getRun();
-    activeDpsKey = run.dps.some((d) => d.key === dpsKey) ? dpsKey : (run.dps[0] ? run.dps[0].key : "dps0");
+    if (dpsKey === "tank" && run.tank) {
+      activeRoleTab = "tank";
+      activeBreakdownKind = "dmg";
+    } else if (dpsKey === "heal" && run.heal) {
+      activeRoleTab = "heal";
+      activeBreakdownKind = "heal";
+    } else {
+      activeRoleTab = "dps";
+      activeBreakdownKind = "dmg";
+      activeDpsKey = run.dps.some((d) => d.key === dpsKey) ? dpsKey : (run.dps[0] ? run.dps[0].key : "dps0");
+    }
     activeBurstIdx = null;
     activeBossIdx = 0;
     showAllMode = true;
@@ -143,12 +162,76 @@
 
     cardsEl.querySelectorAll(".dps-card").forEach((c) => {
       c.addEventListener("click", () => {
+        activeRoleTab = "dps";
+        activeBreakdownKind = "dmg";
         activeDpsKey = c.dataset.dkey;
+        activeBurstIdx = null;
+        renderRoleCategoryTabs();
         renderSpecTabs();
         renderSpecContent();
         document.getElementById("spec-deep-dive").scrollIntoView({ behavior: "smooth" });
       });
     });
+
+    // Support (Tank & Healer) Overview Cards — separated from DPS!
+    const supEl = document.getElementById("overview-support-cards");
+    if (supEl) {
+      const supCards = [];
+      if (run.tank) {
+        const t = run.tank;
+        supCards.push(`
+          <article class="dps-card ${activeRoleTab === "tank" ? "selected" : ""}" style="--spec-color:${t.color}" data-role="tank">
+            <div class="dps-card-top">
+              <div>
+                <div class="dps-player"><span class="role-badge is-tank">🛡️ 坦克</span>${t.player}</div>
+                <div class="dps-spec-label">${t.classZh} · ${t.heroTalent}${t.ilvl ? ` · 裝等 ${t.ilvl}` : ""}</div>
+              </div>
+              <div class="dps-big">
+                <div class="dps-big-num">${fmtK(t.overallDps)}</div>
+                <div class="dps-big-sub">DPS · 自療 ${fmtK(t.hps)}</div>
+              </div>
+            </div>
+            <div class="dps-mini-stats">
+              <div><span>承傷 DTPS</span><strong>${fmtK(t.dtps)}</strong></div>
+              <div><span>自療總量</span><strong>${fmtM(t.totalHeal)}</strong></div>
+              <div><span>斷法 / 死亡</span><strong>${t.interrupts} / ${t.deaths}</strong></div>
+            </div>
+          </article>`);
+      }
+      if (run.heal) {
+        const hl = run.heal;
+        supCards.push(`
+          <article class="dps-card ${activeRoleTab === "heal" ? "selected" : ""}" style="--spec-color:${hl.color}" data-role="heal">
+            <div class="dps-card-top">
+              <div>
+                <div class="dps-player"><span class="role-badge is-heal">💚 治療</span>${hl.player}</div>
+                <div class="dps-spec-label">${hl.classZh} · ${hl.heroTalent}${hl.ilvl ? ` · 裝等 ${hl.ilvl}` : ""}</div>
+              </div>
+              <div class="dps-big">
+                <div class="dps-big-num">${fmtK(hl.hps)}</div>
+                <div class="dps-big-sub">有效 HPS · 過量 ${hl.overhealPct}%</div>
+              </div>
+            </div>
+            <div class="dps-mini-stats">
+              <div><span>Boss HPS</span><strong>${fmtK(hl.bossHps)}</strong></div>
+              <div><span>補師 DPS</span><strong>${fmtK(hl.overallDps)}</strong></div>
+              <div><span>斷法 / 死亡</span><strong>${hl.interrupts} / ${hl.deaths}</strong></div>
+            </div>
+          </article>`);
+      }
+      supEl.innerHTML = supCards.join("");
+      supEl.querySelectorAll(".dps-card").forEach((c) => {
+        c.addEventListener("click", () => {
+          activeRoleTab = c.dataset.role;
+          activeBreakdownKind = activeRoleTab === "heal" ? "heal" : "dmg";
+          activeBurstIdx = null;
+          renderRoleCategoryTabs();
+          renderSpecTabs();
+          renderSpecContent();
+          document.getElementById("spec-deep-dive").scrollIntoView({ behavior: "smooth" });
+        });
+      });
+    }
 
     // Boss Compare Chart
     const allBossDps = run.bosses.flatMap((b) => Object.values(b.dps));
@@ -210,19 +293,54 @@
         <div class="roster-chips-wrap">${rosterChips}</div>
       </div>`;
 
-    document.getElementById("spec-section-title").textContent = `二、+${run.level} ${run.dungeon} — 三位 DPS 深度拆解`;
+    document.getElementById("spec-section-title").textContent = `二、+${run.level} ${run.dungeon} — 角色深度拆解（輸出 / 坦克 / 治療分類）`;
     document.getElementById("pos-section-title").textContent = `三、+${run.level} ${run.dungeon} — Boss 戰 2D 站位與距離分析`;
 
+    renderRoleCategoryTabs();
     renderSpecTabs();
     renderSpecContent();
     renderBossTabs();
     renderPositioning();
   }
 
-  // ===== 3. Spec Deep Dive =====
+  // ===== 3. Spec Deep Dive (Role-Separated: DPS / Tank / Heal) =====
+  function renderRoleCategoryTabs() {
+    const run = getRun();
+    const wrap = document.getElementById("role-category-tabs");
+    if (!wrap) return;
+    const btns = [
+      { k: "dps", label: `⚔️ 輸出 DPS (${run.dps.length})`, ok: run.dps.length > 0 },
+      { k: "tank", label: run.tank ? `🛡️ 坦克 · ${run.tank.player}` : "🛡️ 坦克", ok: !!run.tank },
+      { k: "heal", label: run.heal ? `💚 治療 · ${run.heal.player}` : "💚 治療", ok: !!run.heal },
+    ].filter((x) => x.ok);
+
+    wrap.innerHTML = btns
+      .map(
+        (b) =>
+          `<button type="button" class="role-cat-btn ${activeRoleTab === b.k ? "active" : ""}" data-rcat="${b.k}">${b.label}</button>`
+      )
+      .join("");
+    wrap.querySelectorAll("button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeRoleTab = btn.dataset.rcat;
+        activeBreakdownKind = activeRoleTab === "heal" ? "heal" : "dmg";
+        activeBurstIdx = null;
+        renderRoleCategoryTabs();
+        renderSpecTabs();
+        renderSpecContent();
+      });
+    });
+  }
+
   function renderSpecTabs() {
     const run = getRun();
     const tabsEl = document.getElementById("spec-tabs");
+    if (activeRoleTab !== "dps") {
+      tabsEl.innerHTML = "";
+      tabsEl.style.display = "none";
+      return;
+    }
+    tabsEl.style.display = "";
     tabsEl.innerHTML = run.dps
       .map(
         (d) => `
@@ -246,8 +364,17 @@
 
   function renderSpecContent() {
     const run = getRun();
-    const d = run.dps.find((x) => x.key === activeDpsKey) || run.dps[0];
+    const d =
+      activeRoleTab === "tank"
+        ? run.tank
+        : activeRoleTab === "heal"
+        ? run.heal
+        : run.dps.find((x) => x.key === activeDpsKey) || run.dps[0];
     if (!d) return;
+    const isTank = activeRoleTab === "tank";
+    const isHeal = activeRoleTab === "heal";
+    const useHealList = (isTank || isHeal) && activeBreakdownKind === "heal" && d.healBreakdown && d.healBreakdown.length > 0;
+    const activeList = useHealList ? d.healBreakdown : d.breakdown;
 
     const st = d.stats || { crit: 0, haste: 0, mastery: 0, vers: 0 };
     const maxStat = Math.max(st.crit || 0, st.haste || 0, st.mastery || 0, st.vers || 0, 1);
@@ -258,25 +385,51 @@
       { label: "臨機應變", val: st.vers || 0, col: "#4ade80" }
     ];
 
-    const sortedDmg = [...d.breakdown].sort((a, b) => b[activeDmgMode] - a[activeDmgMode]);
+    const sortedDmg = [...(activeList || [])].sort((a, b) => b[activeDmgMode] - a[activeDmgMode]);
     const maxPct = Math.max(...sortedDmg.map((x) => x[activeDmgMode]), 1);
 
     // Auto-generated concise tactical takeaways from real numbers
-    const top1 = d.breakdown[0];
-    const topBoss = [...d.breakdown].sort((a, b) => b.boss - a.boss)[0];
-    const topTrash = [...d.breakdown].sort((a, b) => b.trash - a.trash)[0];
-    const autoTips = [
-      top1 ? `全程最大傷來源為「${top1.name}」（${top1.total}%），單體 Boss 戰核心則為「${topBoss.name}」（${topBoss.boss}%），小怪 AoE 主力為「${topTrash.name}」（${topTrash.trash}%）。` : "",
-      `本場總傷 ${fmtM(d.totalDmg)}（全程 ${fmtK(d.overallDps)} DPS，Boss 戰 ${fmtK(d.bossDps)} DPS），貢獻 ${d.interrupts} 次有效斷法、陣亡 ${d.deaths} 次。`,
-      `副屬性偏向：${[...statList].sort((a, b) => b.val - a.val).map((x) => `${x.label} ${x.val}`).join(" > ")}。`
-    ].filter(Boolean);
+    const top1 = (activeList || [])[0];
+    const topBoss = [...(activeList || [])].sort((a, b) => b.boss - a.boss)[0];
+    const topTrash = [...(activeList || [])].sort((a, b) => b.trash - a.trash)[0];
+    const autoTips = isHeal
+      ? [
+          top1 ? `全程最大有效治療來源為「${top1.name}」（${top1.total}%），Boss 戰主力為「${topBoss.name}」（${topBoss.boss}%），小怪群抬主力為「${topTrash.name}」（${topTrash.trash}%）。` : "",
+          `本場有效治療 ${fmtM(d.totalHeal)}（全程 ${fmtK(d.hps)} HPS，Boss 戰 ${fmtK(d.bossHps)} HPS，過量治療 ${d.overhealPct}%），同時貢獻 ${fmtK(d.overallDps)} DPS、${d.interrupts} 次斷法、陣亡 ${d.deaths} 次。`,
+          `副屬性偏向：${[...statList].sort((a, b) => b.val - a.val).map((x) => `${x.label} ${x.val}`).join(" > ")}。`
+        ].filter(Boolean)
+      : isTank
+      ? [
+          top1 ? `全程最大${useHealList ? "自療" : "傷害"}來源為「${top1.name}」（${top1.total}%），Boss 戰核心為「${topBoss.name}」（${topBoss.boss}%），小怪波次為「${topTrash.name}」（${topTrash.trash}%）。` : "",
+          `本場輸出 ${fmtK(d.overallDps)} DPS、自療 ${fmtK(d.hps)} HPS（過量 ${d.overhealPct}%）、承傷 ${fmtK(d.dtps)} DTPS，貢獻 ${d.interrupts} 次斷法、陣亡 ${d.deaths} 次。`,
+          `副屬性偏向：${[...statList].sort((a, b) => b.val - a.val).map((x) => `${x.label} ${x.val}`).join(" > ")}。`
+        ].filter(Boolean)
+      : [
+          top1 ? `全程最大傷來源為「${top1.name}」（${top1.total}%），單體 Boss 戰核心則為「${topBoss.name}」（${topBoss.boss}%），小怪 AoE 主力為「${topTrash.name}」（${topTrash.trash}%）。` : "",
+          `本場總傷 ${fmtM(d.totalDmg)}（全程 ${fmtK(d.overallDps)} DPS，Boss 戰 ${fmtK(d.bossDps)} DPS），貢獻 ${d.interrupts} 次有效斷法、陣亡 ${d.deaths} 次。`,
+          `副屬性偏向：${[...statList].sort((a, b) => b.val - a.val).map((x) => `${x.label} ${x.val}`).join(" > ")}。`
+        ].filter(Boolean);
+
+    const heroSub = isHeal
+      ? `${d.heroTalent}${d.ilvl ? ` · 裝等 ${d.ilvl}` : ""} · +${run.level} ${run.dungeon}（${run.date}）· 有效 ${fmtK(d.hps)} HPS · 過量 ${d.overhealPct}% · 補師 ${fmtK(d.overallDps)} DPS`
+      : isTank
+      ? `${d.heroTalent}${d.ilvl ? ` · 裝等 ${d.ilvl}` : ""} · +${run.level} ${run.dungeon}（${run.date}）· ${fmtK(d.overallDps)} DPS · 自療 ${fmtK(d.hps)} HPS · 承傷 ${fmtK(d.dtps)} DTPS`
+      : `${d.heroTalent}${d.ilvl ? ` · 裝等 ${d.ilvl}` : ""} · +${run.level} ${run.dungeon}（${run.date}）· 全程 ${fmtK(d.overallDps)} DPS · Boss ${d.bossPct}% / 小怪 ${d.trashPct}%`;
+
+    const kindToggleHtml =
+      (isTank || isHeal) && d.healBreakdown && d.healBreakdown.length
+        ? `<div class="pill-toggle" id="breakdown-kind-toggle" style="margin-right:6px">
+             <button type="button" data-kind="heal" class="${useHealList ? "active" : ""}">${isTank ? "自療占比" : "治療占比"}</button>
+             <button type="button" data-kind="dmg" class="${!useHealList ? "active" : ""}">傷害占比</button>
+           </div>`
+        : "";
 
     const contentEl = document.getElementById("spec-content");
     contentEl.innerHTML = `
       <div class="spec-hero" style="--spec-color:${d.color}">
         <div>
-          <h3>${d.player} — ${d.classZh}</h3>
-          <div class="spec-hero-sub">${d.heroTalent}${d.ilvl ? ` · 裝等 ${d.ilvl}` : ""} · +${run.level} ${run.dungeon}（${run.date}）· 全程 ${fmtK(d.overallDps)} DPS · Boss ${d.bossPct}% / 小怪 ${d.trashPct}%</div>
+          <h3>${isTank ? '<span class="role-badge is-tank">🛡️ 坦克</span>' : isHeal ? '<span class="role-badge is-heal">💚 治療</span>' : ""}${d.player} — ${d.classZh}</h3>
+          <div class="spec-hero-sub">${heroSub}</div>
           <ul class="tips-list" style="margin-bottom:10px">
             ${autoTips.map((t) => `<li>${t}</li>`).join("")}
           </ul>
@@ -306,11 +459,14 @@
       <div class="two-col-grid">
         <div class="panel">
           <div class="panel-header">
-            <h3>核心傷害占比明細</h3>
-            <div class="pill-toggle" id="dmg-mode-toggle">
-              <button type="button" data-mode="total" class="${activeDmgMode === "total" ? "active" : ""}">全程</button>
-              <button type="button" data-mode="boss" class="${activeDmgMode === "boss" ? "active" : ""}">Boss 單體</button>
-              <button type="button" data-mode="trash" class="${activeDmgMode === "trash" ? "active" : ""}">小怪 AoE</button>
+            <h3>${useHealList ? (isTank ? "核心自療占比明細" : "核心治療占比明細") : "核心傷害占比明細"}</h3>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+              ${kindToggleHtml}
+              <div class="pill-toggle" id="dmg-mode-toggle">
+                <button type="button" data-mode="total" class="${activeDmgMode === "total" ? "active" : ""}">全程</button>
+                <button type="button" data-mode="boss" class="${activeDmgMode === "boss" ? "active" : ""}">Boss</button>
+                <button type="button" data-mode="trash" class="${activeDmgMode === "trash" ? "active" : ""}">小怪</button>
+              </div>
             </div>
           </div>
           <div class="dmg-table">
@@ -318,6 +474,9 @@
               .map((item) => {
                 const val = item[activeDmgMode];
                 const width = Math.max(3, (val / maxPct) * 100);
+                const extra = useHealList
+                  ? `過量 ${(item.overheal || 0).toFixed(0)}% · 致命 ${item.crit.toFixed(0)}%`
+                  : `致命 ${item.crit.toFixed(0)}% · 均 ${fmtK(item.avg)}`;
                 return `
                 <div class="dmg-row">
                   <div class="dmg-name" title="${item.name}">${item.name}</div>
@@ -325,7 +484,7 @@
                     <div class="bar-fill" style="width:${width.toFixed(1)}%;background:${d.color}"></div>
                   </div>
                   <div class="dmg-pct">${val.toFixed(1)}%</div>
-                  <div class="dmg-extra">致命 ${item.crit.toFixed(0)}% · 均 ${fmtK(item.avg)}</div>
+                  <div class="dmg-extra">${extra}</div>
                 </div>`;
               })
               .join("")}
@@ -334,12 +493,19 @@
 
         <div class="panel">
           <div class="panel-header">
-            <h3>全場主爆發手順（點擊下方任一王/波次切換）</h3>
+            <h3>${isTank ? "全場減傷／主大招手順" : isHeal ? "全場抬血主大招手順" : "全場主爆發手順（點擊下方任一王/波次切換）"}</h3>
             <span class="badge-muted">主大招：${d.primaryCd || "—"}</span>
           </div>
           ${renderBurstPanel(d)}
         </div>
       </div>`;
+
+    contentEl.querySelectorAll("#breakdown-kind-toggle button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeBreakdownKind = btn.dataset.kind;
+        renderSpecContent();
+      });
+    });
 
     contentEl.querySelectorAll("#dmg-mode-toggle button").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -650,12 +816,51 @@
     }, 220);
   });
 
-  // ===== 5. Hall of Fame (Click -> Jump Back to Run & Spec!) =====
+  // ===== 5. Hall of Fame (Role-Separated: DPS / Tank / Heal) =====
   function renderHallOfFame() {
+    const tabWrap = document.getElementById("hof-role-tabs");
+    const dpsList = db.hallOfFame || [];
+    const tankList = db.tankHallOfFame || [];
+    const healList = db.healHallOfFame || [];
+
+    if (tabWrap) {
+      tabWrap.innerHTML = [
+        { k: "dps", label: `⚔️ 輸出 DPS (${dpsList.length} 專精)` },
+        { k: "tank", label: `🛡️ 坦克 Tank (${tankList.length} 專精)` },
+        { k: "heal", label: `💚 治療 Healer (${healList.length} 專精)` },
+      ]
+        .map((b) => `<button type="button" class="role-cat-btn ${hofRoleTab === b.k ? "active" : ""}" data-hof="${b.k}">${b.label}</button>`)
+        .join("");
+      tabWrap.querySelectorAll("button").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          hofRoleTab = btn.dataset.hof;
+          renderHallOfFame();
+        });
+      });
+    }
+
+    const list = hofRoleTab === "tank" ? tankList : hofRoleTab === "heal" ? healList : dpsList;
     const grid = document.getElementById("hall-of-fame-grid");
-    grid.innerHTML = db.hallOfFame
+    grid.innerHTML = list
       .map((h) => {
-        const isCurrent = h.runId === activeRunId && h.dpsKey === activeDpsKey;
+        const isCurrent =
+          h.runId === activeRunId &&
+          ((hofRoleTab === "dps" && activeRoleTab === "dps" && h.dpsKey === activeDpsKey) ||
+            (hofRoleTab === "tank" && activeRoleTab === "tank") ||
+            (hofRoleTab === "heal" && activeRoleTab === "heal"));
+        const bigNum = hofRoleTab === "heal" ? fmtK(h.hps) : fmtK(h.overallDps);
+        const bigSub =
+          hofRoleTab === "heal"
+            ? `有效 HPS · 過量 ${h.overhealPct}%`
+            : hofRoleTab === "tank"
+            ? `DPS · 自療 ${fmtK(h.hps)}`
+            : `總傷 ${fmtM(h.totalDmg)}`;
+        const hiLine =
+          hofRoleTab === "heal"
+            ? `核心治療：${h.topSpell}（${h.topSpellPct}%）· 補師 ${fmtK(h.overallDps)} DPS`
+            : hofRoleTab === "tank"
+            ? `核心傷害：${h.topSpell}（${h.topSpellPct}%）· 承傷 ${fmtK(h.dtps)} DTPS`
+            : `核心大傷：${h.topSpell}（${h.topSpellPct}%）· Boss ${h.bossPct}%`;
         return `
         <article class="standout-card ${isCurrent ? "active" : ""}"
           style="--s-color:${h.color};--s-bg:${hexToRgba(h.color, 0.13)}"
@@ -666,11 +871,11 @@
               <div class="standout-meta">${h.classZh} · ${h.heroTalent}${h.ilvl ? ` · ${h.ilvl} 裝等` : ""}</div>
             </div>
             <div class="standout-dps">
-              ${fmtK(h.overallDps)}
-              <div class="standout-meta">總傷 ${fmtM(h.totalDmg)}</div>
+              ${bigNum}
+              <div class="standout-meta">${bigSub}</div>
             </div>
           </div>
-          <div class="standout-highlight">核心大傷：${h.topSpell}（${h.topSpellPct}%）· Boss ${h.bossPct}%</div>
+          <div class="standout-highlight">${hiLine}</div>
           <div class="standout-foot">
             <div class="standout-tags">
               <span class="standout-tag">${h.dungeon} · ${h.date.slice(5, 10)}</span>
@@ -713,61 +918,85 @@
     return `rgba(${r}, ${g}, ${b}, ${alpha})`;
   }
 
-  // ===== 6. Cross-Run Player vs Player Comparator =====
-  const allEntries = [];
+  // ===== 6. Cross-Run Player vs Player Comparator (Role-Separated) =====
+  const entriesByRole = { dps: [], tank: [], heal: [] };
   db.runs.forEach((r) => {
     r.dps.forEach((d) => {
-      allEntries.push({
-        uid: `${r.id}::${d.key}`,
-        runId: r.id,
-        dpsKey: d.key,
-        run: r,
-        d,
-      });
+      entriesByRole.dps.push({ uid: `${r.id}::${d.key}`, runId: r.id, dpsKey: d.key, run: r, d });
     });
+    if (r.tank) {
+      entriesByRole.tank.push({ uid: `${r.id}::tank`, runId: r.id, dpsKey: "tank", run: r, d: r.tank });
+    }
+    if (r.heal) {
+      entriesByRole.heal.push({ uid: `${r.id}::heal`, runId: r.id, dpsKey: "heal", run: r, d: r.heal });
+    }
   });
 
+  let cmpRoleTab = "dps"; // dps | tank | heal
   let cmpSpecFilter = "ALL";
   let cmpUidA = null;
   let cmpUidB = null;
   let cmpCpmMode = "activeCpm"; // activeCpm | cpm
   let cmpDmgMode = "total"; // total | boss | trash
-  let cmpDiagTarget = "AUTO"; // AUTO (lower DPS) | A | B
+  let cmpDiagTarget = "AUTO"; // AUTO (lower main metric) | A | B
+
+  function getRoleEntries() {
+    return entriesByRole[cmpRoleTab] || [];
+  }
 
   function getFilteredEntries() {
-    return cmpSpecFilter === "ALL"
-      ? allEntries
-      : allEntries.filter((e) => e.d.specId === cmpSpecFilter);
+    const base = getRoleEntries();
+    return cmpSpecFilter === "ALL" ? base : base.filter((e) => e.d.specId === cmpSpecFilter);
   }
 
   function initCompare() {
+    const roleWrap = document.getElementById("cmp-role-tabs");
     const filterWrap = document.getElementById("cmp-spec-filters");
     const selA = document.getElementById("cmp-select-a");
     const selB = document.getElementById("cmp-select-b");
     const swapBtn = document.getElementById("cmp-swap-btn");
     if (!filterWrap || !selA || !selB) return;
 
-    // Count specs with >= 2 records for quick same-spec filter
-    const specMap = new Map();
-    allEntries.forEach((e) => {
-      const sp = e.d.specId;
-      if (!specMap.has(sp)) specMap.set(sp, { specId: sp, classZh: e.d.classZh, color: e.d.color, count: 0 });
-      specMap.get(sp).count++;
-    });
-    const multiSpecs = Array.from(specMap.values())
-      .filter((s) => s.count >= 2)
-      .sort((a, b) => b.count - a.count);
-
-    // Default to Frost DK if present with >= 2 records, else first multi-spec
-    if (multiSpecs.some((s) => s.specId === "251")) {
-      cmpSpecFilter = "251";
-    } else if (multiSpecs.length) {
-      cmpSpecFilter = multiSpecs[0].specId;
+    function renderCmpRoleTabs() {
+      if (!roleWrap) return;
+      roleWrap.innerHTML = [
+        { k: "dps", label: `⚔️ 輸出比對 (${entriesByRole.dps.length})` },
+        { k: "tank", label: `🛡️ 坦克比對 (${entriesByRole.tank.length})` },
+        { k: "heal", label: `💚 治療比對 (${entriesByRole.heal.length})` },
+      ]
+        .map((b) => `<button type="button" class="role-cat-btn ${cmpRoleTab === b.k ? "active" : ""}" data-cr="${b.k}">${b.label}</button>`)
+        .join("");
+      roleWrap.querySelectorAll("button").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          cmpRoleTab = btn.dataset.cr;
+          cmpSpecFilter = "ALL";
+          cmpDiagTarget = "AUTO";
+          renderCmpRoleTabs();
+          renderFilterPills();
+          populateSelects(true);
+          renderCompare();
+        });
+      });
     }
 
     function renderFilterPills() {
+      const roleList = getRoleEntries();
+      const specMap = new Map();
+      roleList.forEach((e) => {
+        const sp = e.d.specId;
+        if (!specMap.has(sp)) specMap.set(sp, { specId: sp, classZh: e.d.classZh, color: e.d.color, count: 0 });
+        specMap.get(sp).count++;
+      });
+      const multiSpecs = Array.from(specMap.values())
+        .filter((s) => s.count >= 2)
+        .sort((a, b) => b.count - a.count);
+
+      if (cmpRoleTab === "dps" && cmpSpecFilter === "ALL" && !cmpUidA && multiSpecs.some((s) => s.specId === "251")) {
+        cmpSpecFilter = "251";
+      }
+
       const pills = [
-        `<button type="button" class="cmp-filter-pill ${cmpSpecFilter === "ALL" ? "active" : ""}" data-sp="ALL">全部 (${allEntries.length})</button>`,
+        `<button type="button" class="cmp-filter-pill ${cmpSpecFilter === "ALL" ? "active" : ""}" data-sp="ALL">全部 (${roleList.length})</button>`,
         ...multiSpecs.map(
           (s) =>
             `<button type="button" class="cmp-filter-pill ${cmpSpecFilter === s.specId ? "active" : ""}" data-sp="${s.specId}" style="--pill-col:${s.color}"><span class="hub-dot" style="background:${s.color}"></span>${s.classZh} (${s.count})</button>`
@@ -777,6 +1006,7 @@
       filterWrap.querySelectorAll("button").forEach((btn) => {
         btn.addEventListener("click", () => {
           cmpSpecFilter = btn.dataset.sp;
+          cmpDiagTarget = "AUTO";
           populateSelects(true);
           renderFilterPills();
           renderCompare();
@@ -785,7 +1015,8 @@
     }
 
     function populateSelects(resetSelection = false) {
-      const list = getFilteredEntries().sort((a, b) => b.d.overallDps - a.d.overallDps);
+      const sortMetric = (e) => (cmpRoleTab === "heal" ? e.d.hps : e.d.overallDps);
+      const list = getFilteredEntries().sort((a, b) => sortMetric(b) - sortMetric(a));
       if (!list.length) return;
       if (resetSelection || !list.some((x) => x.uid === cmpUidA)) {
         cmpUidA = list[0].uid;
@@ -793,10 +1024,11 @@
       if (resetSelection || !list.some((x) => x.uid === cmpUidB)) {
         cmpUidB = list[list.length > 1 ? list.length - 1 : 0].uid;
       }
+      const metricTag = (e) => (cmpRoleTab === "heal" ? `${fmtK(e.d.hps)} HPS` : `${fmtK(e.d.overallDps)} DPS`);
       const opts = list
         .map(
           (e) =>
-            `<option value="${e.uid}">[${e.d.classZh}] ${e.d.player}${e.d.ilvl ? ` (${e.d.ilvl}裝)` : ""} · +${e.run.level} ${e.run.dungeon}${e.run.uncompleted ? " [未通關]" : ""} · ${e.run.date.slice(5, 16)} (${fmtK(e.d.overallDps)} DPS)</option>`
+            `<option value="${e.uid}">[${e.d.classZh}] ${e.d.player}${e.d.ilvl ? ` (${e.d.ilvl}裝)` : ""} · +${e.run.level} ${e.run.dungeon}${e.run.uncompleted ? " [未通關]" : ""} · ${e.run.date.slice(5, 16)} (${metricTag(e)})</option>`
         )
         .join("");
       selA.innerHTML = opts;
@@ -825,6 +1057,7 @@
       renderCompare();
     });
 
+    renderCmpRoleTabs();
     renderFilterPills();
     populateSelects(true);
     renderCompare();
@@ -833,12 +1066,15 @@
   function renderCompare() {
     const body = document.getElementById("cmp-body");
     if (!body) return;
-    const entA = allEntries.find((e) => e.uid === cmpUidA);
-    const entB = allEntries.find((e) => e.uid === cmpUidB);
+    const roleList = getRoleEntries();
+    const entA = roleList.find((e) => e.uid === cmpUidA);
+    const entB = roleList.find((e) => e.uid === cmpUidB);
     if (!entA || !entB) return;
 
     const a = entA.d;
     const b = entB.d;
+    const isCmpTank = cmpRoleTab === "tank";
+    const isCmpHeal = cmpRoleTab === "heal";
     const colA = "#3fc7eb";
     const colB = "#f59e0b";
 
@@ -853,17 +1089,40 @@
       return `<span class="cmp-diff ${good ? "pos" : "neg"}">A ${txt}</span>`;
     };
 
-    const kpiRows = [
-      { label: "裝備等級 (ilvl)", va: a.ilvl || 0, vb: b.ilvl || 0, fa: a.ilvl ? `${a.ilvl}` : "—", fb: b.ilvl ? `${b.ilvl}` : "—", unit: "裝" },
-      { label: "全程 DPS", va: a.overallDps, vb: b.overallDps, fa: fmtK(a.overallDps), fb: fmtK(b.overallDps), unit: "k" },
-      { label: "Boss 戰 DPS", va: a.bossDps, vb: b.bossDps, fa: fmtK(a.bossDps), fb: fmtK(b.bossDps), unit: "k" },
-      { label: "總傷害量", va: a.totalDmg, vb: b.totalDmg, fa: fmtM(a.totalDmg), fb: fmtM(b.totalDmg), unit: "M" },
-      { label: "有效戰鬥時間占比", va: a.activePct || 0, vb: b.activePct || 0, fa: `${(a.activePct || 0).toFixed(1)}%`, fb: `${(b.activePct || 0).toFixed(1)}%`, unit: "%" },
-      { label: "戰鬥中總 CPM", va: a.activeCpm || 0, vb: b.activeCpm || 0, fa: `${(a.activeCpm || 0).toFixed(1)}/m`, fb: `${(b.activeCpm || 0).toFixed(1)}/m`, unit: "/m" },
-      { label: "全程總 CPM", va: a.wholeCpm || 0, vb: b.wholeCpm || 0, fa: `${(a.wholeCpm || 0).toFixed(1)}/m`, fb: `${(b.wholeCpm || 0).toFixed(1)}/m`, unit: "/m" },
-      { label: "有效斷法次數", va: a.interrupts, vb: b.interrupts, fa: `${a.interrupts} 次`, fb: `${b.interrupts} 次`, unit: "次" },
-      { label: "陣亡次數", va: a.deaths, vb: b.deaths, fa: `${a.deaths} 次`, fb: `${b.deaths} 次`, unit: "次", lowerBetter: true },
-    ];
+    const kpiRows = isCmpHeal
+      ? [
+          { label: "裝備等級 (ilvl)", va: a.ilvl || 0, vb: b.ilvl || 0, fa: a.ilvl ? `${a.ilvl}` : "—", fb: b.ilvl ? `${b.ilvl}` : "—", unit: "裝" },
+          { label: "有效 HPS", va: a.hps || 0, vb: b.hps || 0, fa: fmtK(a.hps || 0), fb: fmtK(b.hps || 0), unit: "k" },
+          { label: "Boss 戰 HPS", va: a.bossHps || 0, vb: b.bossHps || 0, fa: fmtK(a.bossHps || 0), fb: fmtK(b.bossHps || 0), unit: "k" },
+          { label: "過量治療率", va: a.overhealPct || 0, vb: b.overhealPct || 0, fa: `${(a.overhealPct || 0).toFixed(1)}%`, fb: `${(b.overhealPct || 0).toFixed(1)}%`, unit: "%", lowerBetter: true },
+          { label: "補師輸出 DPS", va: a.overallDps, vb: b.overallDps, fa: fmtK(a.overallDps), fb: fmtK(b.overallDps), unit: "k" },
+          { label: "有效戰鬥時間占比", va: a.activePct || 0, vb: b.activePct || 0, fa: `${(a.activePct || 0).toFixed(1)}%`, fb: `${(b.activePct || 0).toFixed(1)}%`, unit: "%" },
+          { label: "戰鬥中總 CPM", va: a.activeCpm || 0, vb: b.activeCpm || 0, fa: `${(a.activeCpm || 0).toFixed(1)}/m`, fb: `${(b.activeCpm || 0).toFixed(1)}/m`, unit: "/m" },
+          { label: "斷法 / 死亡", va: a.interrupts, vb: b.interrupts, fa: `${a.interrupts} 斷`, fb: `${b.interrupts} 斷`, unit: "次" },
+          { label: "陣亡次數", va: a.deaths, vb: b.deaths, fa: `${a.deaths} 次`, fb: `${b.deaths} 次`, unit: "次", lowerBetter: true },
+        ]
+      : isCmpTank
+      ? [
+          { label: "裝備等級 (ilvl)", va: a.ilvl || 0, vb: b.ilvl || 0, fa: a.ilvl ? `${a.ilvl}` : "—", fb: b.ilvl ? `${b.ilvl}` : "—", unit: "裝" },
+          { label: "全程 DPS", va: a.overallDps, vb: b.overallDps, fa: fmtK(a.overallDps), fb: fmtK(b.overallDps), unit: "k" },
+          { label: "自療 HPS", va: a.hps || 0, vb: b.hps || 0, fa: fmtK(a.hps || 0), fb: fmtK(b.hps || 0), unit: "k" },
+          { label: "承傷 DTPS", va: a.dtps || 0, vb: b.dtps || 0, fa: fmtK(a.dtps || 0), fb: fmtK(b.dtps || 0), unit: "k", lowerBetter: true },
+          { label: "有效戰鬥時間占比", va: a.activePct || 0, vb: b.activePct || 0, fa: `${(a.activePct || 0).toFixed(1)}%`, fb: `${(b.activePct || 0).toFixed(1)}%`, unit: "%" },
+          { label: "戰鬥中總 CPM", va: a.activeCpm || 0, vb: b.activeCpm || 0, fa: `${(a.activeCpm || 0).toFixed(1)}/m`, fb: `${(b.activeCpm || 0).toFixed(1)}/m`, unit: "/m" },
+          { label: "有效斷法次數", va: a.interrupts, vb: b.interrupts, fa: `${a.interrupts} 次`, fb: `${b.interrupts} 次`, unit: "次" },
+          { label: "陣亡次數", va: a.deaths, vb: b.deaths, fa: `${a.deaths} 次`, fb: `${b.deaths} 次`, unit: "次", lowerBetter: true },
+        ]
+      : [
+          { label: "裝備等級 (ilvl)", va: a.ilvl || 0, vb: b.ilvl || 0, fa: a.ilvl ? `${a.ilvl}` : "—", fb: b.ilvl ? `${b.ilvl}` : "—", unit: "裝" },
+          { label: "全程 DPS", va: a.overallDps, vb: b.overallDps, fa: fmtK(a.overallDps), fb: fmtK(b.overallDps), unit: "k" },
+          { label: "Boss 戰 DPS", va: a.bossDps, vb: b.bossDps, fa: fmtK(a.bossDps), fb: fmtK(b.bossDps), unit: "k" },
+          { label: "總傷害量", va: a.totalDmg, vb: b.totalDmg, fa: fmtM(a.totalDmg), fb: fmtM(b.totalDmg), unit: "M" },
+          { label: "有效戰鬥時間占比", va: a.activePct || 0, vb: b.activePct || 0, fa: `${(a.activePct || 0).toFixed(1)}%`, fb: `${(b.activePct || 0).toFixed(1)}%`, unit: "%" },
+          { label: "戰鬥中總 CPM", va: a.activeCpm || 0, vb: b.activeCpm || 0, fa: `${(a.activeCpm || 0).toFixed(1)}/m`, fb: `${(b.activeCpm || 0).toFixed(1)}/m`, unit: "/m" },
+          { label: "全程總 CPM", va: a.wholeCpm || 0, vb: b.wholeCpm || 0, fa: `${(a.wholeCpm || 0).toFixed(1)}/m`, fb: `${(b.wholeCpm || 0).toFixed(1)}/m`, unit: "/m" },
+          { label: "有效斷法次數", va: a.interrupts, vb: b.interrupts, fa: `${a.interrupts} 次`, fb: `${b.interrupts} 次`, unit: "次" },
+          { label: "陣亡次數", va: a.deaths, vb: b.deaths, fa: `${a.deaths} 次`, fb: `${b.deaths} 次`, unit: "次", lowerBetter: true },
+        ];
 
     const kpiHtml = kpiRows
       .map((row) => {
@@ -1109,12 +1368,14 @@
       })
       .join("");
 
-    // Merged Damage Breakdown comparison
+    // Merged Damage (or Healing for Healer) Breakdown comparison
+    const listA = isCmpHeal ? (a.healBreakdown || []) : (a.breakdown || []);
+    const listB = isCmpHeal ? (b.healBreakdown || []) : (b.breakdown || []);
     const dmgMap = new Map();
-    (a.breakdown || []).forEach((item) => {
+    listA.forEach((item) => {
       dmgMap.set(item.name, { name: item.name, aPct: item[cmpDmgMode] || 0, aAvg: item.avg || 0, bPct: 0, bAvg: 0 });
     });
-    (b.breakdown || []).forEach((item) => {
+    listB.forEach((item) => {
       if (!dmgMap.has(item.name)) dmgMap.set(item.name, { name: item.name, aPct: 0, aAvg: 0, bPct: item[cmpDmgMode] || 0, bAvg: item.avg || 0 });
       else {
         const o = dmgMap.get(item.name);
@@ -1186,7 +1447,7 @@
 
         <div class="panel">
           <div class="panel-header">
-            <h3>傷害占比明細對比</h3>
+            <h3>${isCmpHeal ? "治療占比明細對比" : "傷害占比明細對比"}</h3>
             <div class="pill-toggle" id="cmp-dmg-toggle">
               <button type="button" data-mode="total" class="${cmpDmgMode === "total" ? "active" : ""}">全程</button>
               <button type="button" data-mode="boss" class="${cmpDmgMode === "boss" ? "active" : ""}">Boss</button>
