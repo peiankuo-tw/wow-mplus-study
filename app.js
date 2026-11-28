@@ -79,10 +79,10 @@
         <button type="button" class="dungeon-card ${isActive ? "active" : ""}" data-run="${r.id}">
           <div class="dungeon-card-top">
             <span class="key-pill">+${r.level}</span>
-            <span class="dungeon-score">${r.score.toFixed(1)} 分</span>
+            <span class="dungeon-score">${r.uncompleted ? "未通關" : r.score.toFixed(1) + " 分"}</span>
           </div>
           <div class="dungeon-name">${r.dungeon}</div>
-          <div class="dungeon-sub">${r.clearTime} · ${r.bosses.length} 王 · ${r.date.slice(5, 10)}</div>
+          <div class="dungeon-sub">${r.uncompleted ? "實戰 " + r.clearTime : r.clearTime} · ${r.bosses.length} 王 · ${r.date.slice(5, 10)}</div>
           <div class="dungeon-card-foot">
             <div class="hub-dots">${dots}</div>
             <span class="hub-top-dps" style="color:${top.color}">${top.player} ${fmtK(top.overallDps)}</span>
@@ -108,12 +108,12 @@
         <span class="key-pill key-pill-lg">+${run.level}</span>
         <div>
           <div class="banner-title">${run.dungeon} <span class="banner-en">${run.dungeonEn}</span></div>
-          <div class="banner-sub">記錄時間：${run.date} · 限時通關 ${run.clearTime} · 王戰總計 ${Math.floor(run.bossDurSec / 60)}m ${Math.round(run.bossDurSec % 60)}s</div>
+          <div class="banner-sub">記錄時間：${run.date} · ${run.uncompleted ? "未通關（實戰截取 " + run.clearTime + "）" : "限時通關 " + run.clearTime} · 王戰總計 ${Math.floor(run.bossDurSec / 60)}m ${Math.round(run.bossDurSec % 60)}s</div>
         </div>
       </div>
       <div class="banner-score">
-        <div class="banner-score-num">${run.score.toFixed(1)}</div>
-        <div class="banner-score-lbl">單場分數</div>
+        <div class="banner-score-num">${run.uncompleted ? "未通關" : run.score.toFixed(1)}</div>
+        <div class="banner-score-lbl">${run.uncompleted ? "實戰樣本" : "單場分數"}</div>
       </div>`;
 
     // DPS Overview Cards
