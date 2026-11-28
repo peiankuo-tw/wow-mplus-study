@@ -1,10 +1,18 @@
 (function () {
-  const db = window.WOW_PORTAL_DB;
-  if (!db || !db.runs || !db.runs.length) return;
+  const mplusDb = window.WOW_PORTAL_DB;
+  const raidDb = window.WOW_RAID_DB;
+  if (!mplusDb || !mplusDb.runs || !mplusDb.runs.length) return;
 
-  let activeRunId = db.runs[0].id;
+  let activeMode = "mplus"; // mplus | raid
+  function getDb() {
+    return activeMode === "raid" && raidDb && raidDb.runs && raidDb.runs.length ? raidDb : mplusDb;
+  }
+
+  let activeRunId = mplusDb.runs[0].id;
   let activeRoleTab = "dps"; // dps | tank | heal
   let activeDpsKey = "dps0";
+  let activeTankKey = "tank0";
+  let activeHealKey = "heal0";
   let activeDmgMode = "total"; // total | boss | trash
   let activeBreakdownKind = "dmg"; // dmg | heal (for tank/heal view)
   let activeBurstIdx = null; // index into d.burstWindows
@@ -15,21 +23,33 @@
   let playTimer = null;
   let visibleEnts = { boss: true, tank: true, heal: true, dps0: true, dps1: true, dps2: true };
 
-  // Support deep link hash like #run=fang-18&dps=dps0 or #run=fang-18&dps=tank
+  // Support deep link hash like #mode=raid&run=raid-h-kexis&dps=dps0
   function readHash() {
     const h = window.location.hash.replace(/^#/, "");
     const params = new URLSearchParams(h);
+    const md = params.get("mode");
+    if (md === "raid" && raidDb && raidDb.runs && raidDb.runs.length) {
+      activeMode = "raid";
+    }
+    const dbCur = getDb();
     const rid = params.get("run");
     const dk = params.get("dps");
-    if (rid && db.runs.some((r) => r.id === rid)) {
+    if (rid && dbCur.runs.some((r) => r.id === rid)) {
       activeRunId = rid;
-      if (dk === "tank" || dk === "heal") {
-        activeRoleTab = dk;
-        activeBreakdownKind = dk === "heal" ? "heal" : "dmg";
+      if (dk && dk.startsWith("tank")) {
+        activeRoleTab = "tank";
+        activeTankKey = dk;
+        activeBreakdownKind = "dmg";
+      } else if (dk && dk.startsWith("heal")) {
+        activeRoleTab = "heal";
+        activeHealKey = dk;
+        activeBreakdownKind = "heal";
       } else if (dk) {
         activeRoleTab = "dps";
         activeDpsKey = dk;
       }
+    } else {
+      activeRunId = dbCur.runs[0].id;
     }
   }
   readHash();
@@ -38,7 +58,18 @@
   const fmtK = (n) => (n / 1e3).toFixed(1) + "k";
 
   function getRun() {
-    return db.runs.find((r) => r.id === activeRunId) || db.runs[0];
+    const dbCur = getDb();
+    return dbCur.runs.find((r) => r.id === activeRunId) || dbCur.runs[0];
+  }
+
+  function getRunTanks(run) {
+    if (run.tanks && run.tanks.length) return run.tanks;
+    return run.tank ? [run.tank] : [];
+  }
+
+  function getRunHeals(run) {
+    if (run.heals && run.heals.length) return run.heals;
+    return run.heal ? [run.heal] : [];
   }
 
   function stopPlay() {
@@ -54,11 +85,15 @@
     stopPlay();
     activeRunId = runId;
     const run = getRun();
-    if (dpsKey === "tank" && run.tank) {
+    const tanks = getRunTanks(run);
+    const heals = getRunHeals(run);
+    if (dpsKey && dpsKey.startsWith("tank") && tanks.length) {
       activeRoleTab = "tank";
+      activeTankKey = tanks.some((t) => t.key === dpsKey) ? dpsKey : tanks[0].key;
       activeBreakdownKind = "dmg";
-    } else if (dpsKey === "heal" && run.heal) {
+    } else if (dpsKey && dpsKey.startsWith("heal") && heals.length) {
       activeRoleTab = "heal";
+      activeHealKey = heals.some((h) => h.key === dpsKey) ? dpsKey : heals[0].key;
       activeBreakdownKind = "heal";
     } else {
       activeRoleTab = "dps";
@@ -81,27 +116,34 @@
     }
   }
 
-  // ===== 1. Dungeon Hub Selector =====
+  // ===== 1. Dungeon / Raid Hub Selector =====
   function renderDungeonHub() {
+    const dbCur = getDb();
     const grid = document.getElementById("dungeon-hub-grid");
-    grid.innerHTML = db.runs
+    grid.innerHTML = dbCur.runs
       .map((r) => {
         const isActive = r.id === activeRunId;
         const dots = r.dps
+          .slice(0, 6)
           .map(
             (d) =>
               `<span class="hub-dot" title="${d.player} (${d.classZh} ${fmtK(d.overallDps)})" style="background:${d.color}"></span>`
           )
           .join("");
         const top = r.dps[0];
+        const keyPill = r.isRaid ? `${r.level}` : `+${r.level}`;
+        const scoreTag = r.isRaid ? `${r.size} 人團` : (r.uncompleted ? "未通關" : r.score.toFixed(1) + " 分");
+        const subLine = r.isRaid
+          ? `擊殺 ${r.clearTime} · ${r.dps.length} DPS · ${r.date.slice(5, 16)}`
+          : `${r.uncompleted ? "實戰 " + r.clearTime : r.clearTime} · ${r.bosses.length} 王 · ${r.date.slice(5, 16)}`;
         return `
         <button type="button" class="dungeon-card ${isActive ? "active" : ""}" data-run="${r.id}">
           <div class="dungeon-card-top">
-            <span class="key-pill">+${r.level}</span>
-            <span class="dungeon-score">${r.uncompleted ? "未通關" : r.score.toFixed(1) + " 分"}</span>
+            <span class="key-pill">${keyPill}</span>
+            <span class="dungeon-score">${scoreTag}</span>
           </div>
           <div class="dungeon-name">${r.dungeon}</div>
-          <div class="dungeon-sub">${r.uncompleted ? "實戰 " + r.clearTime : r.clearTime} · ${r.bosses.length} 王 · ${r.date.slice(5, 16)}</div>
+          <div class="dungeon-sub">${subLine}</div>
           <div class="dungeon-card-foot">
             <div class="hub-dots">${dots}</div>
             <span class="hub-top-dps" style="color:${top.color}">${top.player} ${fmtK(top.overallDps)}</span>
@@ -122,7 +164,20 @@
     const run = getRun();
 
     // Banner
-    document.getElementById("active-run-banner").innerHTML = `
+    document.getElementById("active-run-banner").innerHTML = run.isRaid
+      ? `
+      <div class="banner-left">
+        <span class="key-pill key-pill-lg">${run.level}</span>
+        <div>
+          <div class="banner-title">${run.dungeon} <span class="banner-en">${run.dungeonEn}</span></div>
+          <div class="banner-sub">記錄時間：${run.date} · 擊殺耗時 ${run.clearTime} · 陣容 ${run.dps.length} DPS / ${getRunTanks(run).length} 坦 / ${getRunHeals(run).length} 補</div>
+        </div>
+      </div>
+      <div class="banner-score">
+        <div class="banner-score-num">${run.size}人</div>
+        <div class="banner-score-lbl">英雄團本通關</div>
+      </div>`
+      : `
       <div class="banner-left">
         <span class="key-pill key-pill-lg">+${run.level}</span>
         <div>
@@ -135,9 +190,10 @@
         <div class="banner-score-lbl">${run.uncompleted ? "實戰樣本" : "單場分數"}</div>
       </div>`;
 
-    // DPS Overview Cards
+    // DPS Overview Cards (top 6 for Raid, all 3 for M+)
     const cardsEl = document.getElementById("overview-dps-cards");
-    cardsEl.innerHTML = run.dps
+    const displayDps = run.isRaid ? run.dps.slice(0, 6) : run.dps;
+    cardsEl.innerHTML = displayDps
       .map(
         (d) => `
       <article class="dps-card ${d.key === activeDpsKey ? "selected" : ""}" style="--spec-color:${d.color}" data-dkey="${d.key}">
@@ -177,10 +233,9 @@
     const supEl = document.getElementById("overview-support-cards");
     if (supEl) {
       const supCards = [];
-      if (run.tank) {
-        const t = run.tank;
+      getRunTanks(run).forEach((t) => {
         supCards.push(`
-          <article class="dps-card ${activeRoleTab === "tank" ? "selected" : ""}" style="--spec-color:${t.color}" data-role="tank">
+          <article class="dps-card ${activeRoleTab === "tank" && activeTankKey === t.key ? "selected" : ""}" style="--spec-color:${t.color}" data-role="tank" data-rkey="${t.key}">
             <div class="dps-card-top">
               <div>
                 <div class="dps-player"><span class="role-badge is-tank">🛡️ 坦克</span>${t.player}</div>
@@ -197,11 +252,10 @@
               <div><span>斷法 / 死亡</span><strong>${t.interrupts} / ${t.deaths}</strong></div>
             </div>
           </article>`);
-      }
-      if (run.heal) {
-        const hl = run.heal;
+      });
+      getRunHeals(run).forEach((hl) => {
         supCards.push(`
-          <article class="dps-card ${activeRoleTab === "heal" ? "selected" : ""}" style="--spec-color:${hl.color}" data-role="heal">
+          <article class="dps-card ${activeRoleTab === "heal" && activeHealKey === hl.key ? "selected" : ""}" style="--spec-color:${hl.color}" data-role="heal" data-rkey="${hl.key}">
             <div class="dps-card-top">
               <div>
                 <div class="dps-player"><span class="role-badge is-heal">💚 治療</span>${hl.player}</div>
@@ -218,11 +272,13 @@
               <div><span>斷法 / 死亡</span><strong>${hl.interrupts} / ${hl.deaths}</strong></div>
             </div>
           </article>`);
-      }
+      });
       supEl.innerHTML = supCards.join("");
       supEl.querySelectorAll(".dps-card").forEach((c) => {
         c.addEventListener("click", () => {
           activeRoleTab = c.dataset.role;
+          if (activeRoleTab === "tank") activeTankKey = c.dataset.rkey;
+          if (activeRoleTab === "heal") activeHealKey = c.dataset.rkey;
           activeBreakdownKind = activeRoleTab === "heal" ? "heal" : "dmg";
           activeBurstIdx = null;
           renderRoleCategoryTabs();
@@ -233,13 +289,14 @@
       });
     }
 
-    // Boss Compare Chart
+    // Boss Compare Chart (for Raid, show top 8 DPS for that boss)
+    const chartDps = run.isRaid ? run.dps.slice(0, 8) : run.dps;
     const allBossDps = run.bosses.flatMap((b) => Object.values(b.dps));
     const maxDps = Math.max(...allBossDps, 1);
     const shortLabels = ["一王", "二王", "三王", "尾王"];
     document.getElementById("boss-compare-chart").innerHTML = run.bosses
       .map((b, i) => {
-        const bars = run.dps
+        const bars = chartDps
           .map((d) => {
             const val = b.dps[d.key] || 0;
             const pct = Math.max(5, (val / maxDps) * 100);
@@ -256,7 +313,7 @@
         return `
         <div class="boss-row">
           <div class="boss-row-head">
-            <div>${shortLabels[i] || `Boss ${i + 1}`} · ${b.name}</div>
+            <div>${run.isRaid ? `英雄 · ${b.name}` : `${shortLabels[i] || `Boss ${i + 1}`} · ${b.name}`}</div>
             <span>${Math.round(b.dur)}s</span>
           </div>
           <div class="boss-bars">${bars}</div>
@@ -293,8 +350,9 @@
         <div class="roster-chips-wrap">${rosterChips}</div>
       </div>`;
 
-    document.getElementById("spec-section-title").textContent = `二、+${run.level} ${run.dungeon} — 角色深度拆解（輸出 / 坦克 / 治療分類）`;
-    document.getElementById("pos-section-title").textContent = `三、+${run.level} ${run.dungeon} — Boss 戰 2D 站位與距離分析`;
+    const runLabel = run.isRaid ? `${run.level} ${run.dungeon}` : `+${run.level} ${run.dungeon}`;
+    document.getElementById("spec-section-title").textContent = `二、${runLabel} — 角色深度拆解（輸出 / 坦克 / 治療分類）`;
+    document.getElementById("pos-section-title").textContent = `三、${runLabel} — Boss 戰 2D 站位與距離分析`;
 
     renderRoleCategoryTabs();
     renderSpecTabs();
@@ -306,12 +364,14 @@
   // ===== 3. Spec Deep Dive (Role-Separated: DPS / Tank / Heal) =====
   function renderRoleCategoryTabs() {
     const run = getRun();
+    const tanks = getRunTanks(run);
+    const heals = getRunHeals(run);
     const wrap = document.getElementById("role-category-tabs");
     if (!wrap) return;
     const btns = [
       { k: "dps", label: `⚔️ 輸出 DPS (${run.dps.length})`, ok: run.dps.length > 0 },
-      { k: "tank", label: run.tank ? `🛡️ 坦克 · ${run.tank.player}` : "🛡️ 坦克", ok: !!run.tank },
-      { k: "heal", label: run.heal ? `💚 治療 · ${run.heal.player}` : "💚 治療", ok: !!run.heal },
+      { k: "tank", label: tanks.length > 1 ? `🛡️ 坦克 (${tanks.length})` : (tanks[0] ? `🛡️ 坦克 · ${tanks[0].player}` : "🛡️ 坦克"), ok: tanks.length > 0 },
+      { k: "heal", label: heals.length > 1 ? `💚 治療 (${heals.length})` : (heals[0] ? `💚 治療 · ${heals[0].player}` : "💚 治療"), ok: heals.length > 0 },
     ].filter((x) => x.ok);
 
     wrap.innerHTML = btns
@@ -335,26 +395,35 @@
   function renderSpecTabs() {
     const run = getRun();
     const tabsEl = document.getElementById("spec-tabs");
-    if (activeRoleTab !== "dps") {
+    const list =
+      activeRoleTab === "tank"
+        ? getRunTanks(run)
+        : activeRoleTab === "heal"
+        ? getRunHeals(run)
+        : run.dps;
+    if (activeRoleTab !== "dps" && list.length <= 1) {
       tabsEl.innerHTML = "";
       tabsEl.style.display = "none";
       return;
     }
+    const curKey = activeRoleTab === "tank" ? activeTankKey : activeRoleTab === "heal" ? activeHealKey : activeDpsKey;
     tabsEl.style.display = "";
-    tabsEl.innerHTML = run.dps
+    tabsEl.innerHTML = list
       .map(
         (d) => `
-      <button type="button" class="spec-tab-btn ${d.key === activeDpsKey ? "active" : ""}"
+      <button type="button" class="spec-tab-btn ${d.key === curKey ? "active" : ""}"
         style="--tab-color:${d.color};--tab-bg:${hexToRgba(d.color, 0.14)}" data-dkey="${d.key}" role="tab">
         <span class="tab-dot"></span>
-        <span>${d.player} · ${d.classZh} (${fmtK(d.overallDps)})</span>
+        <span>${d.player} · ${d.classZh} (${activeRoleTab === "heal" ? fmtK(d.hps) + " HPS" : fmtK(d.overallDps)})</span>
       </button>`
       )
       .join("");
 
     tabsEl.querySelectorAll("button").forEach((btn) => {
       btn.addEventListener("click", () => {
-        activeDpsKey = btn.dataset.dkey;
+        if (activeRoleTab === "tank") activeTankKey = btn.dataset.dkey;
+        else if (activeRoleTab === "heal") activeHealKey = btn.dataset.dkey;
+        else activeDpsKey = btn.dataset.dkey;
         activeBurstIdx = null;
         renderSpecTabs();
         renderSpecContent();
@@ -364,11 +433,13 @@
 
   function renderSpecContent() {
     const run = getRun();
+    const tanks = getRunTanks(run);
+    const heals = getRunHeals(run);
     const d =
       activeRoleTab === "tank"
-        ? run.tank
+        ? tanks.find((x) => x.key === activeTankKey) || tanks[0]
         : activeRoleTab === "heal"
-        ? run.heal
+        ? heals.find((x) => x.key === activeHealKey) || heals[0]
         : run.dps.find((x) => x.key === activeDpsKey) || run.dps[0];
     if (!d) return;
     const isTank = activeRoleTab === "tank";
@@ -818,10 +889,11 @@
 
   // ===== 5. Hall of Fame (Role-Separated: DPS / Tank / Heal) =====
   function renderHallOfFame() {
+    const dbCur = getDb();
     const tabWrap = document.getElementById("hof-role-tabs");
-    const dpsList = db.hallOfFame || [];
-    const tankList = db.tankHallOfFame || [];
-    const healList = db.healHallOfFame || [];
+    const dpsList = dbCur.hallOfFame || [];
+    const tankList = dbCur.tankHallOfFame || [];
+    const healList = dbCur.healHallOfFame || [];
 
     if (tabWrap) {
       tabWrap.innerHTML = [
@@ -898,7 +970,8 @@
   }
 
   function renderPrinciples() {
-    document.getElementById("principles-grid").innerHTML = db.corePrinciples
+    const dbCur = getDb();
+    document.getElementById("principles-grid").innerHTML = dbCur.corePrinciples
       .map(
         (p) => `
       <div class="principle-card">
@@ -919,18 +992,22 @@
   }
 
   // ===== 6. Cross-Run Player vs Player Comparator (Role-Separated) =====
-  const entriesByRole = { dps: [], tank: [], heal: [] };
-  db.runs.forEach((r) => {
-    r.dps.forEach((d) => {
-      entriesByRole.dps.push({ uid: `${r.id}::${d.key}`, runId: r.id, dpsKey: d.key, run: r, d });
+  let entriesByRole = { dps: [], tank: [], heal: [] };
+  function rebuildCompareEntries() {
+    entriesByRole = { dps: [], tank: [], heal: [] };
+    getDb().runs.forEach((r) => {
+      r.dps.forEach((d) => {
+        entriesByRole.dps.push({ uid: `${r.id}::${d.key}`, runId: r.id, dpsKey: d.key, run: r, d });
+      });
+      getRunTanks(r).forEach((t) => {
+        entriesByRole.tank.push({ uid: `${r.id}::${t.key}`, runId: r.id, dpsKey: t.key, run: r, d: t });
+      });
+      getRunHeals(r).forEach((h) => {
+        entriesByRole.heal.push({ uid: `${r.id}::${h.key}`, runId: r.id, dpsKey: h.key, run: r, d: h });
+      });
     });
-    if (r.tank) {
-      entriesByRole.tank.push({ uid: `${r.id}::tank`, runId: r.id, dpsKey: "tank", run: r, d: r.tank });
-    }
-    if (r.heal) {
-      entriesByRole.heal.push({ uid: `${r.id}::heal`, runId: r.id, dpsKey: "heal", run: r, d: r.heal });
-    }
-  });
+  }
+  rebuildCompareEntries();
 
   let cmpRoleTab = "dps"; // dps | tank | heal
   let cmpSpecFilter = "ALL";
@@ -1028,7 +1105,7 @@
       const opts = list
         .map(
           (e) =>
-            `<option value="${e.uid}">[${e.d.classZh}] ${e.d.player}${e.d.ilvl ? ` (${e.d.ilvl}裝)` : ""} · +${e.run.level} ${e.run.dungeon}${e.run.uncompleted ? " [未通關]" : ""} · ${e.run.date.slice(5, 16)} (${metricTag(e)})</option>`
+            `<option value="${e.uid}">[${e.d.classZh}] ${e.d.player}${e.d.ilvl ? ` (${e.d.ilvl}裝)` : ""} · ${e.run.isRaid ? e.run.level + " " : "+" + e.run.level + " "}${e.run.dungeon}${e.run.uncompleted ? " [未通關]" : ""} · ${e.run.date.slice(5, 16)} (${metricTag(e)})</option>`
         )
         .join("");
       selA.innerHTML = opts;
@@ -1036,26 +1113,6 @@
       selA.value = cmpUidA;
       selB.value = cmpUidB;
     }
-
-    selA.addEventListener("change", () => {
-      cmpUidA = selA.value;
-      cmpDiagTarget = "AUTO";
-      renderCompare();
-    });
-    selB.addEventListener("change", () => {
-      cmpUidB = selB.value;
-      cmpDiagTarget = "AUTO";
-      renderCompare();
-    });
-    swapBtn.addEventListener("click", () => {
-      const tmp = cmpUidA;
-      cmpUidA = cmpUidB;
-      cmpUidB = tmp;
-      cmpDiagTarget = "AUTO";
-      selA.value = cmpUidA;
-      selB.value = cmpUidB;
-      renderCompare();
-    });
 
     renderCmpRoleTabs();
     renderFilterPills();
@@ -1513,6 +1570,96 @@
     });
   }
 
+  let cmpInitialized = false;
+  function bindCompareOnce() {
+    if (cmpInitialized) return;
+    cmpInitialized = true;
+    const selA = document.getElementById("cmp-select-a");
+    const selB = document.getElementById("cmp-select-b");
+    const swapBtn = document.getElementById("cmp-swap-btn");
+    if (!selA || !selB || !swapBtn) return;
+    selA.addEventListener("change", () => {
+      cmpUidA = selA.value;
+      cmpDiagTarget = "AUTO";
+      renderCompare();
+    });
+    selB.addEventListener("change", () => {
+      cmpUidB = selB.value;
+      cmpDiagTarget = "AUTO";
+      renderCompare();
+    });
+    swapBtn.addEventListener("click", () => {
+      const tmp = cmpUidA;
+      cmpUidA = cmpUidB;
+      cmpUidB = tmp;
+      cmpDiagTarget = "AUTO";
+      selA.value = cmpUidA;
+      selB.value = cmpUidB;
+      renderCompare();
+    });
+  }
+
+  function updateModeHeaderUI() {
+    const isRaid = activeMode === "raid";
+    const dbCur = getDb();
+    document.querySelectorAll("[data-mode-switch]").forEach((el) => {
+      el.classList.toggle("active", el.dataset.modeSwitch === activeMode);
+    });
+    const mSub = document.getElementById("entry-mplus-sub");
+    const rSub = document.getElementById("entry-raid-sub");
+    if (mSub) mSub.textContent = `${mplusDb.runs.length} 場 +12～+18 · ${mplusDb.hallOfFame.length} 輸出 / ${(mplusDb.tankHallOfFame || []).length} 坦 / ${(mplusDb.healHallOfFame || []).length} 補專精`;
+    if (rSub && raidDb) rSub.textContent = `${raidDb.runs.length} 隻英雄團本王戰 · ${raidDb.hallOfFame.length} 輸出 / ${(raidDb.tankHallOfFame || []).length} 坦 / ${(raidDb.healHallOfFame || []).length} 補專精`;
+
+    const tag = document.getElementById("hero-tag");
+    const mainT = document.getElementById("hero-main-title");
+    const subT = document.getElementById("hero-sub-title");
+    if (tag) {
+      tag.textContent = isRaid
+        ? `Midnight 12.0 英雄團本 Combat Log 教材庫 · ${dbCur.runs.length} 隻團本王戰 · ${dbCur.hallOfFame.length} 大輸出專精`
+        : `Midnight 12.0 真實 Combat Log 教材庫 · ${dbCur.runs.length} 場 +12～+18 實戰紀錄 · 7 大副本 · ${dbCur.hallOfFame.length} 大專精`;
+    }
+    if (mainT) mainT.textContent = isRaid ? "英雄團本實戰庫" : "全副本大秘境實戰庫";
+    if (subT) subT.textContent = isRaid ? "依團本王戰深度拆解輸出、坦克與治療表現" : "依副本深度探討循環、占比與 2D 站位";
+  }
+
+  function switchMode(mode) {
+    if (mode === "raid" && (!raidDb || !raidDb.runs || !raidDb.runs.length)) return;
+    stopPlay();
+    activeMode = mode;
+    const dbCur = getDb();
+    activeRunId = dbCur.runs[0].id;
+    activeRoleTab = "dps";
+    activeDpsKey = "dps0";
+    activeTankKey = "tank0";
+    activeHealKey = "heal0";
+    activeBreakdownKind = "dmg";
+    activeBurstIdx = null;
+    activeBossIdx = 0;
+    hofRoleTab = "dps";
+    cmpRoleTab = "dps";
+    cmpSpecFilter = "ALL";
+    cmpUidA = null;
+    cmpUidB = null;
+    cmpDiagTarget = "AUTO";
+    rebuildCompareEntries();
+    updateModeHeaderUI();
+    renderDungeonHub();
+    renderActiveRun();
+    renderHallOfFame();
+    initCompare();
+    renderPrinciples();
+  }
+
+  document.querySelectorAll("[data-mode-switch]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (btn.dataset.modeSwitch !== activeMode) {
+        switchMode(btn.dataset.modeSwitch);
+      }
+    });
+  });
+
+  bindCompareOnce();
+  updateModeHeaderUI();
   renderDungeonHub();
   renderActiveRun();
   renderHallOfFame();

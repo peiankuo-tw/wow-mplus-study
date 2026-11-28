@@ -14,8 +14,12 @@
   <header class="topbar">
     <div class="container topbar-inner">
       <div class="brand">
-        <span class="brand-badge">WoW M+ STUDY</span>
-        <span class="brand-title">大秘境實戰學習誌</span>
+        <span class="brand-badge">WoW STUDY</span>
+        <span class="brand-title">實戰學習誌</span>
+        <div class="mode-switch-bar" role="tablist" aria-label="副本類型入口">
+          <button type="button" class="mode-switch-btn active" data-mode-switch="mplus">🗝️ 大秘境 M+</button>
+          <button type="button" class="mode-switch-btn" data-mode-switch="raid">🏰 英雄團本</button>
+        </div>
       </div>
       <nav class="nav-links" aria-label="主要導覽">
         <a href="#dungeon-hub">選擇副本</a>
@@ -33,10 +37,27 @@
     <!-- Hero + Multi-Dungeon Hub -->
     <section class="hero" id="dungeon-hub">
       <div class="container">
-        <div class="hero-tag">Midnight 12.0 真實 Combat Log 教材庫 · 14 場 +12～+18 實戰紀錄 · 7 大副本 · 14 大專精</div>
+        <div class="hero-mode-entry" id="hero-mode-entry">
+          <button type="button" class="hero-entry-card active" data-mode-switch="mplus">
+            <span class="hero-entry-icon">🗝️</span>
+            <div>
+              <div class="hero-entry-title">大秘境實戰庫（M+）</div>
+              <div class="hero-entry-sub" id="entry-mplus-sub">14 場 +12～+18 · 輸出 / 坦克 / 治療</div>
+            </div>
+          </button>
+          <button type="button" class="hero-entry-card" data-mode-switch="raid">
+            <span class="hero-entry-icon">🏰</span>
+            <div>
+              <div class="hero-entry-title">團隊副本實戰庫（Raid）</div>
+              <div class="hero-entry-sub" id="entry-raid-sub">10 隻英雄團本王戰 · 輸出 / 坦克 / 治療</div>
+            </div>
+          </button>
+        </div>
+
+        <div class="hero-tag" id="hero-tag">Midnight 12.0 真實 Combat Log 教材庫 · 14 場 +12～+18 實戰紀錄 · 7 大副本 · 14 大專精</div>
         <h1 class="hero-title">
-          <span class="gold">全副本大秘境實戰庫</span>
-          <span class="hero-sub">依副本深度探討循環、占比與 2D 站位</span>
+          <span class="gold" id="hero-main-title">全副本大秘境實戰庫</span>
+          <span class="hero-sub" id="hero-sub-title">依副本深度探討循環、占比與 2D 站位</span>
         </h1>
         <p class="hero-desc">
           點選下方任一副本即可即時切換該場次的完整戰報、三位 DPS 傷害占比與真實施法起手、以及每一隻 Boss 的真實 2D 站位回放；也可直接從
@@ -224,6 +245,7 @@
   </footer>
 
   <script src="data/runs-db.js"></script>
+  <script src="data/raid-db.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
