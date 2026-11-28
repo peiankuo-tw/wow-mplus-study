@@ -732,6 +732,7 @@
   let cmpUidB = null;
   let cmpCpmMode = "activeCpm"; // activeCpm | cpm
   let cmpDmgMode = "total"; // total | boss | trash
+  let cmpDiagTarget = "AUTO"; // AUTO (lower DPS) | A | B
 
   function getFilteredEntries() {
     return cmpSpecFilter === "ALL"
@@ -806,16 +807,19 @@
 
     selA.addEventListener("change", () => {
       cmpUidA = selA.value;
+      cmpDiagTarget = "AUTO";
       renderCompare();
     });
     selB.addEventListener("change", () => {
       cmpUidB = selB.value;
+      cmpDiagTarget = "AUTO";
       renderCompare();
     });
     swapBtn.addEventListener("click", () => {
       const tmp = cmpUidA;
       cmpUidA = cmpUidB;
       cmpUidB = tmp;
+      cmpDiagTarget = "AUTO";
       selA.value = cmpUidA;
       selB.value = cmpUidB;
       renderCompare();
@@ -921,6 +925,147 @@
     const bA = burstSummary(a);
     const bB = burstSummary(b);
 
+    // ===== Auto-Diagnosis Coaching Summary =====
+    const diagSide = cmpDiagTarget === "AUTO" ? (a.overallDps <= b.overallDps ? "A" : "B") : cmpDiagTarget;
+    const meEnt = diagSide === "A" ? entA : entB;
+    const refEnt = diagSide === "A" ? entB : entA;
+    const me = meEnt.d;
+    const ref = refEnt.d;
+    const meBurst = diagSide === "A" ? bA : bB;
+    const refBurst = diagSide === "A" ? bB : bA;
+    const sameSpec = me.specId === ref.specId;
+
+    const strengths = [];
+    const improves = [];
+
+    if (meEnt.uid === refEnt.uid) {
+      strengths.push("目前玩家 A 與玩家 B 為同一筆紀錄，請切換其中一方以產生差異診斷。");
+    } else {
+      // 1. Active CPM vs Active Time %
+      const actCpmDiff = (me.activeCpm || 0) - (ref.activeCpm || 0);
+      const actPctDiff = (me.activePct || 0) - (ref.activePct || 0);
+      if (actCpmDiff >= -2.0 && actPctDiff <= -5.0) {
+        strengths.push(`戰鬥中手速達 <strong>${(me.activeCpm || 0).toFixed(1)}/m</strong>，幾乎追平 ${ref.player}（${(ref.activeCpm || 0).toFixed(1)}/m），操作節奏沒問題。`);
+        improves.push(`全程 CPM 偏低主因是「有效戰鬥時間占比」少了 <strong>${Math.abs(actPctDiff).toFixed(1)}%</strong>（${(me.activePct || 0).toFixed(1)}% vs ${(ref.activePct || 0).toFixed(1)}%），減少跑路/轉場空窗或更緊跟坦克接戰即可拉高全程輸出。`);
+      } else if (actCpmDiff < -3.0) {
+        improves.push(`戰鬥中總 CPM 落後 <strong>${Math.abs(actCpmDiff).toFixed(1)}/m</strong>（${(me.activeCpm || 0).toFixed(1)} vs ${(ref.activeCpm || 0).toFixed(1)}），交戰時有明顯 GCD 空轉，建議優先把核心循環按滿。`);
+      } else if (actCpmDiff > 2.0) {
+        strengths.push(`戰鬥中按鍵節奏極積極（<strong>${(me.activeCpm || 0).toFixed(1)}/m</strong>，高於對照 ${ref.player} 的 ${(ref.activeCpm || 0).toFixed(1)}/m），GCD 利用率很緊。`);
+      } else {
+        strengths.push(`戰鬥中操作節奏穩定（<strong>${(me.activeCpm || 0).toFixed(1)}/m</strong>，有效接戰 ${(me.activePct || 0).toFixed(1)}%）。`);
+      }
+
+      // 2. Boss vs Overall DPS
+      if (me.overallDps > ref.overallDps) {
+        strengths.push(`全程 DPS 領先 <strong>+${fmtK(me.overallDps - ref.overallDps)}</strong>（${fmtK(me.overallDps)} vs ${fmtK(ref.overallDps)}）。`);
+      }
+      if (me.bossDps >= ref.bossDps * 0.98 && me.bossDps > 0) {
+        strengths.push(`Boss 單體輸出亮眼（<strong>${fmtK(me.bossDps)}</strong>，持平或超越對照的 ${fmtK(ref.bossDps)}），王戰單體循環掌握佳。`);
+      } else if (me.bossDps < ref.bossDps * 0.86 && ref.bossDps > 0) {
+        improves.push(`Boss 單體 DPS 落後 <strong>${fmtK(ref.bossDps - me.bossDps)}</strong>（${fmtK(me.bossDps)} vs ${fmtK(ref.bossDps)}），建議對照 ${ref.player} 的 Boss 爆發起手軸與單體技能占比。`);
+      }
+
+      // 3. Same-spec spell CPM gap
+      if (sameSpec) {
+        const meCastMap = new Map((me.topCasts || []).map((c) => [c.name, c.activeCpm ?? c.cpm]));
+        const gaps = (ref.topCasts || [])
+          .map((c) => ({ name: c.name, refV: c.activeCpm ?? c.cpm, meV: meCastMap.get(c.name) || 0, diff: (c.activeCpm ?? c.cpm) - (meCastMap.get(c.name) || 0) }))
+          .filter((x) => x.diff >= 1.3 && x.refV >= 2.0)
+          .sort((x, y) => y.diff - x.diff)
+          .slice(0, 3);
+        if (gaps.length) {
+          const gapTxt = gaps.map((g) => `「${g.name}」少 ${g.diff.toFixed(1)}/m（${g.meV.toFixed(1)} vs ${g.refV.toFixed(1)}）`).join("、");
+          improves.push(`同專精核心招式（戰鬥中 CPM）落差：${gapTxt}，可檢查是否有資源溢出或優先順序偏移。`);
+        }
+
+        // Same-spec top damage skill difference
+        const meDmgMap = new Map((me.breakdown || []).map((x) => [x.name, x.total]));
+        const dmgGaps = (ref.breakdown || [])
+          .map((x) => ({ name: x.name, refP: x.total, meP: meDmgMap.get(x.name) || 0, diff: x.total - (meDmgMap.get(x.name) || 0) }))
+          .filter((x) => x.diff >= 3.0)
+          .sort((x, y) => y.diff - x.diff)
+          .slice(0, 2);
+        if (dmgGaps.length) {
+          const dTxt = dmgGaps.map((g) => `「${g.name}」占比 ${g.meP.toFixed(1)}%（對照 ${g.refP.toFixed(1)}%）`).join("、");
+          improves.push(`傷害結構差異：${dTxt}，代表該招覆蓋率或爆發增傷覆蓋還有提升空間。`);
+        }
+      }
+
+      // 4. Burst CD frequency & alignment
+      const meDurM = Math.max(1, (me.activeSec || 600) / 60);
+      const refDurM = Math.max(1, (ref.activeSec || 600) / 60);
+      if (meBurst.count > 0) {
+        if (meBurst.pct >= 70 || meBurst.pct >= refBurst.pct) {
+          strengths.push(`主爆發「${meBurst.cd}」與飾品／藥水／嗜血同步率達 <strong>${meBurst.pct}%</strong>（${meBurst.synced}/${meBurst.count} 次），大招對齊紀律良好。`);
+        } else if (refBurst.pct - meBurst.pct >= 15) {
+          improves.push(`主爆發「${meBurst.cd}」資源同步率僅 <strong>${meBurst.pct}%</strong>（對照 ${refBurst.pct}%），建議將主動飾品綁定巨集與主爆發同步開啟。`);
+        }
+        if (sameSpec && (meBurst.count / meDurM) < (refBurst.count / refDurM) * 0.85) {
+          improves.push(`主大招「${meBurst.cd}」開啟頻率偏保守（每分鐘 ${(meBurst.count / meDurM).toFixed(2)} 次 vs 對照 ${(refBurst.count / refDurM).toFixed(2)} 次），小怪波次可更大膽開大減少空轉。`);
+        }
+      }
+
+      // 5. Survival & Interrupts
+      if (me.deaths === 0) {
+        strengths.push(`全程 <strong>0 死亡</strong>，高層生存紀律滿分，沒有因倒地損失輸出與爆發軸。`);
+      } else if (me.deaths > ref.deaths + 1) {
+        improves.push(`本場陣亡 <strong>${me.deaths} 次</strong>（對照 ${ref.deaths} 次），每次倒地約損耗 20–30 秒輸出，建議提早預交減傷保命。`);
+      }
+
+      if (me.interrupts >= ref.interrupts && me.interrupts >= 10) {
+        strengths.push(`團隊斷法貢獻積極（<strong>${me.interrupts} 次</strong>，對照 ${ref.interrupts} 次）。`);
+      } else if (ref.interrupts - me.interrupts >= 6) {
+        improves.push(`斷法偏少（<strong>${me.interrupts} 次</strong> vs 對照 ${ref.interrupts} 次），多斷法除了減壓，部分職業還能順便賺取額外資源。`);
+      }
+
+      // 6. Same-spec gear stat note
+      if (sameSpec) {
+        const sMe = me.stats || {};
+        const sRef = ref.stats || {};
+        const statNotes = [
+          { k: "crit", l: "致命" },
+          { k: "haste", l: "加速" },
+          { k: "mastery", l: "精通" },
+          { k: "vers", l: "臨機" },
+        ]
+          .map((x) => ({ l: x.l, diff: (sMe[x.k] || 0) - (sRef[x.k] || 0) }))
+          .filter((x) => Math.abs(x.diff) >= 180)
+          .sort((x, y) => Math.abs(y.diff) - Math.abs(x.diff))
+          .slice(0, 2);
+        if (statNotes.length) {
+          const stTxt = statNotes.map((x) => `${x.l} ${x.diff > 0 ? "+" : ""}${x.diff}`).join("、");
+          improves.push(`配裝屬性差異參考：相較 ${ref.player}（${stTxt}），部分 CPM 與均傷差距也與綠字配比有關。`);
+        }
+      }
+    }
+
+    if (!strengths.length) strengths.push("各項基礎數據表現平穩，可搭配下方明細進一步觀察細節。");
+    if (!improves.length) improves.push("核心指標全面領先或持平對照對象，維持目前節奏即可！");
+
+    const diagHtml = `
+      <div class="panel cmp-diag-panel" style="margin-bottom:18px">
+        <div class="panel-header">
+          <div>
+            <h3>自動實戰診斷總結：<span style="color:${me.color}">${me.player}</span>（對照 ${ref.player}）</h3>
+            <div class="cmp-diag-sub">${sameSpec ? "同專精深度比對模式（含招式 CPM 與傷害結構差異）" : "跨專精綜合比對模式（著重戰鬥效率、爆發同步與生存紀律）"}</div>
+          </div>
+          <div class="pill-toggle" id="cmp-diag-toggle">
+            <button type="button" data-side="A" class="${diagSide === "A" ? "active" : ""}">診斷 A（${a.player}）</button>
+            <button type="button" data-side="B" class="${diagSide === "B" ? "active" : ""}">診斷 B（${b.player}）</button>
+          </div>
+        </div>
+        <div class="cmp-diag-grid">
+          <div class="cmp-diag-box is-good">
+            <div class="cmp-diag-head">✅ 優點與亮點</div>
+            <ul>${strengths.map((s) => `<li>${s}</li>`).join("")}</ul>
+          </div>
+          <div class="cmp-diag-box is-warn">
+            <div class="cmp-diag-head">🔧 優先改善建議</div>
+            <ul>${improves.map((s) => `<li>${s}</li>`).join("")}</ul>
+          </div>
+        </div>
+      </div>`;
+
     // Merged Spell CPM comparison
     const castMap = new Map();
     (a.topCasts || []).forEach((c) => {
@@ -1008,6 +1153,8 @@
         </div>
       </div>
 
+      ${diagHtml}
+
       <div class="panel" style="margin-bottom:18px">
         <div class="panel-header">
           <h3>核心戰績與戰鬥效率對比</h3>
@@ -1074,6 +1221,12 @@
       btn.addEventListener("click", () => {
         history.replaceState(null, "", `#run=${btn.dataset.run}&dps=${btn.dataset.dps}`);
         selectRun(btn.dataset.run, btn.dataset.dps, "spec-deep-dive");
+      });
+    });
+    body.querySelectorAll("#cmp-diag-toggle button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        cmpDiagTarget = btn.dataset.side;
+        renderCompare();
       });
     });
     body.querySelectorAll("#cmp-cpm-toggle button").forEach((btn) => {
