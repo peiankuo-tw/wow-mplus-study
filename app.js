@@ -9,6 +9,7 @@
   }
 
   let activeRunId = mplusDb.runs[0].id;
+  let activeHubFilter = "16+"; // M+: 16+ | 13-15 | 12- | ALL ; Raid: ALL | <bossName>
   let activeRoleTab = "dps"; // dps | tank | heal
   let activeDpsKey = "dps0";
   let activeTankKey = "tank0";
@@ -116,11 +117,65 @@
     }
   }
 
-  // ===== 1. Dungeon / Raid Hub Selector =====
-  function renderDungeonHub() {
+  // ===== 1. Dungeon / Raid Hub Selector (with Tier / Boss Filter) =====
+  function matchHubFilter(r) {
+    if (activeHubFilter === "ALL") return true;
+    if (r.isRaid) return r.dungeon === activeHubFilter;
+    const lv = Number(r.level) || 0;
+    if (activeHubFilter === "16+") return lv >= 16;
+    if (activeHubFilter === "13-15") return lv >= 13 && lv <= 15;
+    if (activeHubFilter === "12-") return lv <= 12;
+    return true;
+  }
+
+  function renderHubFilters() {
+    const wrap = document.getElementById("hub-filter-tabs");
+    if (!wrap) return;
     const dbCur = getDb();
+    let pills = [];
+    if (activeMode === "raid") {
+      const bossCounts = new Map();
+      dbCur.runs.forEach((r) => bossCounts.set(r.dungeon, (bossCounts.get(r.dungeon) || 0) + 1));
+      pills = [
+        { k: "ALL", label: `全部王戰 (${dbCur.runs.length})` },
+        ...Array.from(bossCounts.entries()).map(([b, c]) => ({ k: b, label: `${b} (${c})` })),
+      ];
+      if (!pills.some((p) => p.k === activeHubFilter)) activeHubFilter = "ALL";
+    } else {
+      const c16 = dbCur.runs.filter((r) => Number(r.level) >= 16).length;
+      const c13 = dbCur.runs.filter((r) => Number(r.level) >= 13 && Number(r.level) <= 15).length;
+      const c12 = dbCur.runs.filter((r) => Number(r.level) <= 12).length;
+      pills = [
+        { k: "16+", label: `🔥 16 以上 (${c16})` },
+        { k: "13-15", label: `⚔️ 13–15 (${c13})` },
+        { k: "12-", label: `🌱 12 以下 (${c12})` },
+        { k: "ALL", label: `全部 (${dbCur.runs.length})` },
+      ];
+      if (!pills.some((p) => p.k === activeHubFilter)) activeHubFilter = "16+";
+    }
+
+    wrap.innerHTML = pills
+      .map((p) => `<button type="button" class="role-cat-btn ${activeHubFilter === p.k ? "active" : ""}" data-hf="${p.k}">${p.label}</button>`)
+      .join("");
+    wrap.querySelectorAll("button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeHubFilter = btn.dataset.hf;
+        renderHubFilters();
+        renderDungeonHub();
+      });
+    });
+  }
+
+  function renderDungeonHub() {
+    renderHubFilters();
+    const dbCur = getDb();
+    const filtered = dbCur.runs.filter(matchHubFilter);
     const grid = document.getElementById("dungeon-hub-grid");
-    grid.innerHTML = dbCur.runs
+    if (!filtered.length) {
+      grid.innerHTML = `<div class="panel" style="grid-column:1/-1;text-align:center;color:var(--text-muted)">此分類目前無紀錄</div>`;
+      return;
+    }
+    grid.innerHTML = filtered
       .map((r) => {
         const isActive = r.id === activeRunId;
         const dots = r.dps
@@ -1628,6 +1683,7 @@
     activeMode = mode;
     const dbCur = getDb();
     activeRunId = dbCur.runs[0].id;
+    activeHubFilter = mode === "raid" ? "ALL" : "16+";
     activeRoleTab = "dps";
     activeDpsKey = "dps0";
     activeTankKey = "tank0";
