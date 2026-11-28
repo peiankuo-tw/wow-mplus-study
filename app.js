@@ -82,7 +82,7 @@
             <span class="dungeon-score">${r.uncompleted ? "未通關" : r.score.toFixed(1) + " 分"}</span>
           </div>
           <div class="dungeon-name">${r.dungeon}</div>
-          <div class="dungeon-sub">${r.uncompleted ? "實戰 " + r.clearTime : r.clearTime} · ${r.bosses.length} 王 · ${r.date.slice(5, 10)}</div>
+          <div class="dungeon-sub">${r.uncompleted ? "實戰 " + r.clearTime : r.clearTime} · ${r.bosses.length} 王 · ${r.date.slice(5, 16)}</div>
           <div class="dungeon-card-foot">
             <div class="hub-dots">${dots}</div>
             <span class="hub-top-dps" style="color:${top.color}">${top.player} ${fmtK(top.overallDps)}</span>
@@ -125,7 +125,7 @@
         <div class="dps-card-top">
           <div>
             <div class="dps-player">${d.player}</div>
-            <div class="dps-spec-label">${d.classZh} · ${d.heroTalent}</div>
+            <div class="dps-spec-label">${d.classZh} · ${d.heroTalent}${d.ilvl ? ` · 裝等 ${d.ilvl}` : ""}</div>
           </div>
           <div class="dps-big">
             <div class="dps-big-num">${fmtK(d.overallDps)}</div>
@@ -276,7 +276,7 @@
       <div class="spec-hero" style="--spec-color:${d.color}">
         <div>
           <h3>${d.player} — ${d.classZh}</h3>
-          <div class="spec-hero-sub">${d.heroTalent} · +${run.level} ${run.dungeon} · 全程 ${fmtK(d.overallDps)} DPS · Boss ${d.bossPct}% / 小怪 ${d.trashPct}%</div>
+          <div class="spec-hero-sub">${d.heroTalent}${d.ilvl ? ` · 裝等 ${d.ilvl}` : ""} · +${run.level} ${run.dungeon}（${run.date}）· 全程 ${fmtK(d.overallDps)} DPS · Boss ${d.bossPct}% / 小怪 ${d.trashPct}%</div>
           <ul class="tips-list" style="margin-bottom:10px">
             ${autoTips.map((t) => `<li>${t}</li>`).join("")}
           </ul>
@@ -663,7 +663,7 @@
           <div class="standout-top">
             <div>
               <div class="standout-name">${h.player}</div>
-              <div class="standout-meta">${h.classZh} · ${h.heroTalent}</div>
+              <div class="standout-meta">${h.classZh} · ${h.heroTalent}${h.ilvl ? ` · ${h.ilvl} 裝等` : ""}</div>
             </div>
             <div class="standout-dps">
               ${fmtK(h.overallDps)}
@@ -673,7 +673,7 @@
           <div class="standout-highlight">核心大傷：${h.topSpell}（${h.topSpellPct}%）· Boss ${h.bossPct}%</div>
           <div class="standout-foot">
             <div class="standout-tags">
-              <span class="standout-tag">${h.dungeon}</span>
+              <span class="standout-tag">${h.dungeon} · ${h.date.slice(5, 10)}</span>
               <span class="standout-tag">死 ${h.deaths} / 斷 ${h.interrupts}</span>
             </div>
             <span class="jump-cta">進副本看表現 ↗</span>
@@ -796,7 +796,7 @@
       const opts = list
         .map(
           (e) =>
-            `<option value="${e.uid}">[${e.d.classZh}] ${e.d.player} · +${e.run.level} ${e.run.dungeon} (${fmtK(e.d.overallDps)} DPS)</option>`
+            `<option value="${e.uid}">[${e.d.classZh}] ${e.d.player}${e.d.ilvl ? ` (${e.d.ilvl}裝)` : ""} · +${e.run.level} ${e.run.dungeon}${e.run.uncompleted ? " [未通關]" : ""} · ${e.run.date.slice(5, 16)} (${fmtK(e.d.overallDps)} DPS)</option>`
         )
         .join("");
       selA.innerHTML = opts;
@@ -854,6 +854,7 @@
     };
 
     const kpiRows = [
+      { label: "裝備等級 (ilvl)", va: a.ilvl || 0, vb: b.ilvl || 0, fa: a.ilvl ? `${a.ilvl}` : "—", fb: b.ilvl ? `${b.ilvl}` : "—", unit: "裝" },
       { label: "全程 DPS", va: a.overallDps, vb: b.overallDps, fa: fmtK(a.overallDps), fb: fmtK(b.overallDps), unit: "k" },
       { label: "Boss 戰 DPS", va: a.bossDps, vb: b.bossDps, fa: fmtK(a.bossDps), fb: fmtK(b.bossDps), unit: "k" },
       { label: "總傷害量", va: a.totalDmg, vb: b.totalDmg, fa: fmtM(a.totalDmg), fb: fmtM(b.totalDmg), unit: "M" },
@@ -1018,7 +1019,15 @@
         improves.push(`斷法偏少（<strong>${me.interrupts} 次</strong> vs 對照 ${ref.interrupts} 次），多斷法除了減壓，部分職業還能順便賺取額外資源。`);
       }
 
-      // 6. Same-spec gear stat note
+      // 6. Item level & same-spec gear stat note
+      if (me.ilvl && ref.ilvl) {
+        const ilvlDiff = me.ilvl - ref.ilvl;
+        if (ilvlDiff <= -2.5) {
+          improves.push(`裝備等級差距：目前 <strong>${me.ilvl}</strong> 裝等（比 ${ref.player} 的 ${ref.ilvl} 低 ${Math.abs(ilvlDiff).toFixed(1)} 裝等），部分基礎 DPS 落差來自裝備強度，時間點與裝等提升後差距會縮小。`);
+        } else if (ilvlDiff >= 2.5) {
+          strengths.push(`裝備等級優勢：目前 <strong>${me.ilvl}</strong> 裝等（高於 ${ref.player} 的 ${ref.ilvl}，+${ilvlDiff.toFixed(1)} 裝等）。`);
+        }
+      }
       if (sameSpec) {
         const sMe = me.stats || {};
         const sRef = ref.stats || {};
@@ -1139,16 +1148,16 @@
         <div class="cmp-vs-card" style="--side-col:${colA}">
           <div class="cmp-vs-badge">玩家 A（藍）</div>
           <div class="cmp-vs-name" style="color:${a.color}">${a.player}</div>
-          <div class="cmp-vs-meta">${a.classZh} · ${a.heroTalent}</div>
-          <div class="cmp-vs-run">+${entA.run.level} ${entA.run.dungeon}（${entA.run.clearTime}）</div>
+          <div class="cmp-vs-meta">${a.classZh} · ${a.heroTalent}${a.ilvl ? ` · 裝等 ${a.ilvl}` : ""}</div>
+          <div class="cmp-vs-run">+${entA.run.level} ${entA.run.dungeon}${entA.run.uncompleted ? " [未通關]" : ""}（${entA.run.clearTime}）· ${entA.run.date}</div>
           <button type="button" class="cmp-jump-btn" data-run="${entA.runId}" data-dps="${entA.dpsKey}">進此場拆解 ↗</button>
         </div>
         <div class="cmp-vs-divider">VS</div>
         <div class="cmp-vs-card" style="--side-col:${colB}">
           <div class="cmp-vs-badge">玩家 B（橘）</div>
           <div class="cmp-vs-name" style="color:${b.color}">${b.player}</div>
-          <div class="cmp-vs-meta">${b.classZh} · ${b.heroTalent}</div>
-          <div class="cmp-vs-run">+${entB.run.level} ${entB.run.dungeon}（${entB.run.clearTime}）</div>
+          <div class="cmp-vs-meta">${b.classZh} · ${b.heroTalent}${b.ilvl ? ` · 裝等 ${b.ilvl}` : ""}</div>
+          <div class="cmp-vs-run">+${entB.run.level} ${entB.run.dungeon}${entB.run.uncompleted ? " [未通關]" : ""}（${entB.run.clearTime}）· ${entB.run.date}</div>
           <button type="button" class="cmp-jump-btn" data-run="${entB.runId}" data-dps="${entB.dpsKey}">進此場拆解 ↗</button>
         </div>
       </div>
