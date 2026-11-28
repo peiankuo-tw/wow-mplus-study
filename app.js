@@ -118,6 +118,10 @@
   }
 
   // ===== 1. Dungeon / Raid Hub Selector (with Tier / Boss Filter) =====
+  function isOvertime(r) {
+    return !r.isRaid && !r.uncompleted && (Number(r.score) || 0) <= 320;
+  }
+
   function matchHubFilter(r) {
     if (activeHubFilter === "ALL") return true;
     if (r.isRaid) return r.dungeon === activeHubFilter;
@@ -169,7 +173,13 @@
   function renderDungeonHub() {
     renderHubFilters();
     const dbCur = getDb();
-    const filtered = dbCur.runs.filter(matchHubFilter);
+    const filtered = dbCur.runs.filter(matchHubFilter).sort((a, b) => {
+      if (a.isRaid || b.isRaid) return 0;
+      if (b.level !== a.level) return b.level - a.level;
+      const rank = (x) => (x.uncompleted ? 0 : isOvertime(x) ? 1 : 2);
+      if (rank(b) !== rank(a)) return rank(b) - rank(a);
+      return b.score - a.score;
+    });
     const grid = document.getElementById("dungeon-hub-grid");
     if (!filtered.length) {
       grid.innerHTML = `<div class="panel" style="grid-column:1/-1;text-align:center;color:var(--text-muted)">此分類目前無紀錄</div>`;
@@ -186,11 +196,18 @@
           )
           .join("");
         const top = r.dps[0];
+        const ot = isOvertime(r);
         const keyPill = r.isRaid ? `${r.level}` : `+${r.level}`;
-        const scoreTag = r.isRaid ? `${r.size} 人團` : (r.uncompleted ? "未通關" : r.score.toFixed(1) + " 分");
+        const scoreTag = r.isRaid
+          ? `${r.size} 人團`
+          : r.uncompleted
+          ? `<span class="tag-uncompleted">未通關</span>`
+          : ot
+          ? `<span class="tag-overtime">超時 · ${r.score.toFixed(1)} 分</span>`
+          : `${r.score.toFixed(1)} 分`;
         const subLine = r.isRaid
           ? `擊殺 ${r.clearTime} · ${r.dps.length} DPS · ${r.date.slice(5, 16)}`
-          : `${r.uncompleted ? "實戰 " + r.clearTime : r.clearTime} · ${r.bosses.length} 王 · ${r.date.slice(5, 16)}`;
+          : `${r.uncompleted ? "實戰 " + r.clearTime : ot ? "超時 " + r.clearTime : r.clearTime} · ${r.bosses.length} 王 · ${r.date.slice(5, 16)}`;
         return `
         <button type="button" class="dungeon-card ${isActive ? "active" : ""}" data-run="${r.id}">
           <div class="dungeon-card-top">
@@ -237,12 +254,12 @@
         <span class="key-pill key-pill-lg">+${run.level}</span>
         <div>
           <div class="banner-title">${run.dungeon} <span class="banner-en">${run.dungeonEn}</span></div>
-          <div class="banner-sub">記錄時間：${run.date} · ${run.uncompleted ? "未通關（實戰截取 " + run.clearTime + "）" : "限時通關 " + run.clearTime} · 王戰總計 ${Math.floor(run.bossDurSec / 60)}m ${Math.round(run.bossDurSec % 60)}s</div>
+          <div class="banner-sub">記錄時間：${run.date} · ${run.uncompleted ? "未通關（實戰截取 " + run.clearTime + "）" : isOvertime(run) ? "超時完賽 " + run.clearTime : "限時通關 " + run.clearTime} · 王戰總計 ${Math.floor(run.bossDurSec / 60)}m ${Math.round(run.bossDurSec % 60)}s</div>
         </div>
       </div>
       <div class="banner-score">
-        <div class="banner-score-num">${run.uncompleted ? "未通關" : run.score.toFixed(1)}</div>
-        <div class="banner-score-lbl">${run.uncompleted ? "實戰樣本" : "單場分數"}</div>
+        <div class="banner-score-num" ${isOvertime(run) ? 'style="color:#f59e0b"' : ""}>${run.uncompleted ? "未通關" : run.score.toFixed(1)}</div>
+        <div class="banner-score-lbl">${run.uncompleted ? "實戰樣本" : isOvertime(run) ? "超時完賽分數" : "限時分數"}</div>
       </div>`;
 
     // DPS Overview Cards (top 6 for Raid, all 3 for M+)
@@ -1160,7 +1177,7 @@
       const opts = list
         .map(
           (e) =>
-            `<option value="${e.uid}">[${e.d.classZh}] ${e.d.player}${e.d.ilvl ? ` (${e.d.ilvl}裝)` : ""} · ${e.run.isRaid ? e.run.level + " " : "+" + e.run.level + " "}${e.run.dungeon}${e.run.uncompleted ? " [未通關]" : ""} · ${e.run.date.slice(5, 16)} (${metricTag(e)})</option>`
+            `<option value="${e.uid}">[${e.d.classZh}] ${e.d.player}${e.d.ilvl ? ` (${e.d.ilvl}裝)` : ""} · ${e.run.isRaid ? e.run.level + " " : "+" + e.run.level + " "}${e.run.dungeon}${e.run.uncompleted ? " [未通關]" : isOvertime(e.run) ? " [超時]" : ""} · ${e.run.date.slice(5, 16)} (${metricTag(e)})</option>`
         )
         .join("");
       selA.innerHTML = opts;

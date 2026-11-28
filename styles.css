@@ -1954,3 +1954,14 @@ body {
     grid-template-columns: 1fr;
   }
 }
+
+/* Overtime / Uncompleted status tags */
+.tag-overtime {
+  color: #f59e0b;
+  font-weight: 700;
+}
+
+.tag-uncompleted {
+  color: #f87171;
+  font-weight: 700;
+}
