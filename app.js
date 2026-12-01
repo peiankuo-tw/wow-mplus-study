@@ -528,7 +528,7 @@
       { label: "臨機應變", val: st.vers || 0, col: "#4ade80" }
     ];
 
-    const sortedDmg = [...(activeList || [])].sort((a, b) => b[activeDmgMode] - a[activeDmgMode]);
+    const sortedDmg = [...(activeList || [])].sort((a, b) => b[activeDmgMode] - a[activeDmgMode]).slice(0, 12);
     const maxPct = Math.max(...sortedDmg.map((x) => x[activeDmgMode]), 1);
 
     // Auto-generated concise tactical takeaways from real numbers
