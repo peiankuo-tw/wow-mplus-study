@@ -1089,22 +1089,414 @@
   let cmpDmgMode = "total"; // total | boss | trash
   let cmpDiagTarget = "AUTO"; // AUTO (lower main metric) | A | B
 
+  // Modal picker state
+  let cmpModalSide = null; // "A" | "B" | null
+  let cmpModalQuery = "";
+  let cmpModalSpec = "ALL";
+  let cmpModalDungeon = "ALL";
+  let cmpModalRunId = "ALL";
+  let cmpModalSort = "metric"; // metric | date | level | ilvl
+  let cmpModalView = "grouped"; // grouped | flat
+  const cmpExpandedGroups = new Set();
+
   function getRoleEntries() {
     return entriesByRole[cmpRoleTab] || [];
   }
 
-  function getFilteredEntries() {
-    const base = getRoleEntries();
-    return cmpSpecFilter === "ALL" ? base : base.filter((e) => e.d.specId === cmpSpecFilter);
+  function cmpMainMetric(e) {
+    return cmpRoleTab === "heal" ? (e.d.hps || 0) : (e.d.overallDps || 0);
+  }
+
+  function cmpMetricText(e) {
+    return cmpRoleTab === "heal" ? `${fmtK(e.d.hps || 0)} HPS` : `${fmtK(e.d.overallDps || 0)} DPS`;
+  }
+
+  function cmpRunLabel(r) {
+    const prefix = r.isRaid ? `${r.level} ` : `+${r.level} `;
+    const tag = r.uncompleted ? " [未通關]" : isOvertime(r) ? " [超時]" : "";
+    return `${prefix}${r.dungeon}${tag}`;
+  }
+
+  function renderQuickMatch() {
+    const wrap = document.getElementById("cmp-quick-match");
+    if (!wrap) return;
+    const roleList = getRoleEntries();
+    const entA = roleList.find((e) => e.uid === cmpUidA);
+    if (!entA) {
+      wrap.innerHTML = "";
+      return;
+    }
+    const isRaid = activeMode === "raid";
+    const sameSpecBest = roleList
+      .filter((e) => e.d.specId === entA.d.specId && e.uid !== entA.uid)
+      .sort((x, y) => cmpMainMetric(y) - cmpMainMetric(x))[0];
+    const sameDungeonSpecBest = roleList
+      .filter((e) => e.d.specId === entA.d.specId && e.run.dungeon === entA.run.dungeon && e.uid !== entA.uid)
+      .sort((x, y) => cmpMainMetric(y) - cmpMainMetric(x))[0];
+    const teammates = roleList.filter((e) => e.runId === entA.runId && e.uid !== entA.uid);
+
+    wrap.innerHTML = `
+      <span class="cmp-filter-label">快捷對照（以 A 為基準）：</span>
+      <button type="button" class="cmp-quick-btn" id="cmp-qm-spec" ${sameSpecBest ? "" : "disabled"} title="${sameSpecBest ? `${sameSpecBest.d.player} · ${cmpRunLabel(sameSpecBest.run)} (${cmpMetricText(sameSpecBest)})` : "無其他同專精紀錄"}">⚡ 同專精最高</button>
+      <button type="button" class="cmp-quick-btn" id="cmp-qm-dungeon" ${sameDungeonSpecBest ? "" : "disabled"} title="${sameDungeonSpecBest ? `${sameDungeonSpecBest.d.player} · ${cmpRunLabel(sameDungeonSpecBest.run)} (${cmpMetricText(sameDungeonSpecBest)})` : `無同${isRaid ? "王" : "副本"}同專精紀錄`}">🗺️ 同${isRaid ? "王" : "副本"}同專精最高</button>
+      <button type="button" class="cmp-quick-btn" id="cmp-qm-team" ${teammates.length ? "" : "disabled"}>👥 同場隊友 (${teammates.length})</button>
+    `;
+
+    const btnSpec = document.getElementById("cmp-qm-spec");
+    const btnDung = document.getElementById("cmp-qm-dungeon");
+    const btnTeam = document.getElementById("cmp-qm-team");
+    if (btnSpec && sameSpecBest) {
+      btnSpec.addEventListener("click", () => {
+        cmpUidB = sameSpecBest.uid;
+        cmpDiagTarget = "AUTO";
+        renderCompare();
+      });
+    }
+    if (btnDung && sameDungeonSpecBest) {
+      btnDung.addEventListener("click", () => {
+        cmpUidB = sameDungeonSpecBest.uid;
+        cmpDiagTarget = "AUTO";
+        renderCompare();
+      });
+    }
+    if (btnTeam && teammates.length) {
+      btnTeam.addEventListener("click", () => {
+        openCompareModal("B", { runId: entA.runId });
+      });
+    }
+  }
+
+  function openCompareModal(side, preset = {}) {
+    const modal = document.getElementById("cmp-picker-modal");
+    if (!modal) return;
+    cmpModalSide = side;
+    cmpModalQuery = "";
+    cmpModalSpec = preset.specId || "ALL";
+    cmpModalDungeon = preset.dungeon || "ALL";
+    cmpModalRunId = preset.runId || "ALL";
+    cmpExpandedGroups.clear();
+
+    const titleEl = document.getElementById("cmp-modal-title");
+    if (titleEl) {
+      titleEl.innerHTML = side === "A"
+        ? `選擇 <span style="color:#3fc7eb">玩家 A（藍 · 基準）</span>`
+        : `選擇 <span style="color:#f59e0b">玩家 B（橘 · 對照）</span>`;
+    }
+
+    const searchInput = document.getElementById("cmp-modal-search");
+    if (searchInput) searchInput.value = "";
+
+    // Populate spec & dungeon selects
+    const roleList = getRoleEntries();
+    const specCounts = new Map();
+    const dungCounts = new Map();
+    roleList.forEach((e) => {
+      if (!specCounts.has(e.d.specId)) specCounts.set(e.d.specId, { id: e.d.specId, name: e.d.classZh, count: 0 });
+      specCounts.get(e.d.specId).count++;
+      dungCounts.set(e.run.dungeon, (dungCounts.get(e.run.dungeon) || 0) + 1);
+    });
+
+    const specSel = document.getElementById("cmp-modal-spec");
+    if (specSel) {
+      const specs = Array.from(specCounts.values()).sort((a, b) => b.count - a.count);
+      specSel.innerHTML = `<option value="ALL">全部專精 (${roleList.length})</option>` +
+        specs.map((s) => `<option value="${s.id}">${s.name} (${s.count})</option>`).join("");
+      specSel.value = cmpModalSpec;
+    }
+
+    const dungSel = document.getElementById("cmp-modal-dungeon");
+    if (dungSel) {
+      const isRaid = activeMode === "raid";
+      const dungs = Array.from(dungCounts.entries()).sort((a, b) => b[1] - a[1]);
+      dungSel.innerHTML = `<option value="ALL">全部${isRaid ? "團本王" : "副本"} (${dungs.length})</option>` +
+        dungs.map(([name, cnt]) => `<option value="${name}">${name} (${cnt})</option>`).join("");
+      dungSel.value = cmpModalDungeon;
+    }
+
+    const sortSel = document.getElementById("cmp-modal-sort");
+    if (sortSel) sortSel.value = cmpModalSort;
+
+    document.querySelectorAll("#cmp-modal-view-toggle button").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.view === cmpModalView);
+    });
+
+    modal.classList.add("is-open");
+    modal.setAttribute("aria-hidden", "false");
+    document.body.classList.add("modal-open");
+    renderCompareModal();
+    if (searchInput) setTimeout(() => searchInput.focus(), 40);
+  }
+
+  function closeCompareModal() {
+    const modal = document.getElementById("cmp-picker-modal");
+    if (!modal) return;
+    modal.classList.remove("is-open");
+    modal.setAttribute("aria-hidden", "true");
+    document.body.classList.remove("modal-open");
+    cmpModalSide = null;
+  }
+
+  function selectCompareEntry(uid) {
+    if (cmpModalSide === "A") cmpUidA = uid;
+    else if (cmpModalSide === "B") cmpUidB = uid;
+    cmpDiagTarget = "AUTO";
+    closeCompareModal();
+    renderCompare();
+  }
+
+  function renderCompareModal() {
+    const listEl = document.getElementById("cmp-modal-list");
+    const subEl = document.getElementById("cmp-modal-sub");
+    const ctxEl = document.getElementById("cmp-modal-context");
+    const clearBtn = document.getElementById("cmp-modal-search-clear");
+    if (!listEl) return;
+
+    if (clearBtn) clearBtn.style.visibility = cmpModalQuery ? "visible" : "hidden";
+
+    const roleList = getRoleEntries();
+    const curUid = cmpModalSide === "A" ? cmpUidA : cmpUidB;
+    const oppUid = cmpModalSide === "A" ? cmpUidB : cmpUidA;
+    const opp = roleList.find((e) => e.uid === oppUid);
+    const isRaid = activeMode === "raid";
+
+    // Context quick-filter chips based on opponent
+    if (ctxEl) {
+      if (opp) {
+        const oppSideLbl = cmpModalSide === "A" ? "B" : "A";
+        const teammatesCnt = roleList.filter((e) => e.runId === opp.runId && e.uid !== opp.uid).length;
+        const hasFilter = cmpModalSpec !== "ALL" || cmpModalDungeon !== "ALL" || cmpModalRunId !== "ALL" || cmpModalQuery.trim() !== "";
+        ctxEl.innerHTML = `
+          <span class="cmp-ctx-label">對手 ${oppSideLbl}：<strong style="color:${opp.d.color}">${opp.d.player}</strong>（${opp.d.classZh} · ${cmpRunLabel(opp.run)}）</span>
+          <div class="cmp-ctx-chips">
+            <button type="button" class="cmp-ctx-chip ${cmpModalSpec === opp.d.specId ? "active" : ""}" data-ctx="spec">🎯 只看同專精</button>
+            <button type="button" class="cmp-ctx-chip ${cmpModalDungeon === opp.run.dungeon ? "active" : ""}" data-ctx="dungeon">🗺️ 只看同${isRaid ? "王" : "副本"}</button>
+            ${teammatesCnt ? `<button type="button" class="cmp-ctx-chip ${cmpModalRunId === opp.runId ? "active" : ""}" data-ctx="run">👥 同場隊友 (${teammatesCnt})</button>` : ""}
+            ${hasFilter ? `<button type="button" class="cmp-ctx-chip is-reset" data-ctx="reset">↺ 清除篩選</button>` : ""}
+          </div>`;
+        ctxEl.querySelectorAll("button").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const act = btn.dataset.ctx;
+            if (act === "spec") {
+              cmpModalSpec = cmpModalSpec === opp.d.specId ? "ALL" : opp.d.specId;
+              const specSel = document.getElementById("cmp-modal-spec");
+              if (specSel) specSel.value = cmpModalSpec;
+            } else if (act === "dungeon") {
+              cmpModalDungeon = cmpModalDungeon === opp.run.dungeon ? "ALL" : opp.run.dungeon;
+              const dungSel = document.getElementById("cmp-modal-dungeon");
+              if (dungSel) dungSel.value = cmpModalDungeon;
+            } else if (act === "run") {
+              cmpModalRunId = cmpModalRunId === opp.runId ? "ALL" : opp.runId;
+            } else if (act === "reset") {
+              cmpModalSpec = "ALL";
+              cmpModalDungeon = "ALL";
+              cmpModalRunId = "ALL";
+              cmpModalQuery = "";
+              const si = document.getElementById("cmp-modal-search");
+              const sp = document.getElementById("cmp-modal-spec");
+              const dg = document.getElementById("cmp-modal-dungeon");
+              if (si) si.value = "";
+              if (sp) sp.value = "ALL";
+              if (dg) dg.value = "ALL";
+            }
+            renderCompareModal();
+          });
+        });
+      } else {
+        ctxEl.innerHTML = "";
+      }
+    }
+
+    const q = cmpModalQuery.trim().toLowerCase();
+    let filtered = roleList.filter((e) => {
+      if (cmpModalSpec !== "ALL" && e.d.specId !== cmpModalSpec) return false;
+      if (cmpModalDungeon !== "ALL" && e.run.dungeon !== cmpModalDungeon) return false;
+      if (cmpModalRunId !== "ALL" && e.runId !== cmpModalRunId) return false;
+      if (q) {
+        const hay = `${e.d.player} ${e.d.classZh} ${e.d.heroTalent || ""} ${e.run.dungeon} ${e.run.dungeonEn || ""} +${e.run.level} ${e.run.date}`.toLowerCase();
+        return q.split(/\s+/).every((tok) => hay.includes(tok));
+      }
+      return true;
+    });
+
+    const sortFn = (a, b) => {
+      if (cmpModalSort === "date") return b.run.date.localeCompare(a.run.date) || (cmpMainMetric(b) - cmpMainMetric(a));
+      if (cmpModalSort === "level") {
+        const la = Number(a.run.level) || 0;
+        const lb = Number(b.run.level) || 0;
+        return (lb - la) || (cmpMainMetric(b) - cmpMainMetric(a));
+      }
+      if (cmpModalSort === "ilvl") return ((b.d.ilvl || 0) - (a.d.ilvl || 0)) || (cmpMainMetric(b) - cmpMainMetric(a));
+      return cmpMainMetric(b) - cmpMainMetric(a);
+    };
+    filtered.sort(sortFn);
+
+    const uniquePlayers = new Set(filtered.map((e) => `${e.d.player}::${e.d.specId}`)).size;
+    if (subEl) {
+      subEl.textContent = `符合條件：${filtered.length} 筆紀錄（${uniquePlayers} 位玩家）`;
+    }
+
+    if (!filtered.length) {
+      listEl.innerHTML = `<div class="cmp-modal-empty">找不到符合條件的紀錄，請放寬搜尋關鍵字或清除篩選條件。</div>`;
+      return;
+    }
+
+    const badgeHtml = (uid) => {
+      if (uid === curUid) return `<span class="cmp-entry-tag is-cur">目前選擇</span>`;
+      if (uid === oppUid) return `<span class="cmp-entry-tag is-opp">對手 ${cmpModalSide === "A" ? "B" : "A"}</span>`;
+      return "";
+    };
+
+    if (cmpModalView === "grouped") {
+      const groupMap = new Map();
+      filtered.forEach((e) => {
+        const gk = `${e.d.player}::${e.d.specId}`;
+        if (!groupMap.has(gk)) {
+          groupMap.set(gk, { key: gk, player: e.d.player, specId: e.d.specId, classZh: e.d.classZh, heroTalent: e.d.heroTalent, color: e.d.color, entries: [] });
+        }
+        groupMap.get(gk).entries.push(e);
+      });
+      const groups = Array.from(groupMap.values());
+      const autoExpand = groups.length <= 3 || cmpModalRunId !== "ALL";
+
+      listEl.innerHTML = groups
+        .slice(0, 120)
+        .map((g) => {
+          const best = g.entries[0];
+          const maxIlvl = Math.max(...g.entries.map((x) => x.d.ilvl || 0));
+          const isSingle = g.entries.length === 1;
+          const isOpen = !isSingle && (autoExpand || cmpExpandedGroups.has(g.key));
+          const hasCur = g.entries.some((x) => x.uid === curUid);
+
+          if (isSingle) {
+            return `
+              <button type="button" class="cmp-pick-row ${best.uid === curUid ? "is-selected" : ""}" data-uid="${best.uid}">
+                <div class="cmp-pick-main">
+                  <span class="hub-dot" style="background:${g.color}"></span>
+                  <strong class="cmp-pick-name" style="color:${g.color}">${g.player}</strong>
+                  <span class="cmp-pick-spec">${g.classZh}${g.heroTalent ? ` · ${g.heroTalent}` : ""}</span>
+                  ${badgeHtml(best.uid)}
+                </div>
+                <div class="cmp-pick-meta">
+                  <span>${cmpRunLabel(best.run)}</span>
+                  <span>${best.run.date.slice(5, 16)}</span>
+                  ${best.d.ilvl ? `<span>${best.d.ilvl}裝</span>` : ""}
+                  <strong class="cmp-pick-metric">${cmpMetricText(best)}</strong>
+                </div>
+              </button>`;
+          }
+
+          const subRows = isOpen
+            ? `<div class="cmp-group-runs">
+                ${g.entries
+                  .map(
+                    (e) => `
+                  <button type="button" class="cmp-sub-row ${e.uid === curUid ? "is-selected" : ""}" data-uid="${e.uid}">
+                    <div class="cmp-sub-left">
+                      <span class="cmp-sub-run">${cmpRunLabel(e.run)}</span>
+                      <span class="cmp-sub-date">${e.run.date.slice(5, 16)}（${e.run.clearTime}）</span>
+                      ${badgeHtml(e.uid)}
+                    </div>
+                    <div class="cmp-sub-right">
+                      ${e.d.ilvl ? `<span class="cmp-sub-ilvl">${e.d.ilvl}裝</span>` : ""}
+                      <strong class="cmp-pick-metric">${cmpMetricText(e)}</strong>
+                    </div>
+                  </button>`
+                  )
+                  .join("")}
+              </div>`
+            : "";
+
+          return `
+            <div class="cmp-group-card ${isOpen ? "is-open" : ""} ${hasCur ? "has-selected" : ""}">
+              <div class="cmp-group-head" data-gkey="${g.key}">
+                <div class="cmp-pick-main">
+                  <span class="cmp-chevron">${isOpen ? "▾" : "▸"}</span>
+                  <span class="hub-dot" style="background:${g.color}"></span>
+                  <strong class="cmp-pick-name" style="color:${g.color}">${g.player}</strong>
+                  <span class="cmp-pick-spec">${g.classZh}${g.heroTalent ? ` · ${g.heroTalent}` : ""}</span>
+                  <span class="cmp-group-cnt">${g.entries.length} 場</span>
+                </div>
+                <div class="cmp-group-actions">
+                  ${maxIlvl ? `<span class="cmp-sub-ilvl">最高 ${maxIlvl}裝</span>` : ""}
+                  <strong class="cmp-pick-metric">${cmpMetricText(best)}</strong>
+                  <button type="button" class="cmp-pick-best-btn" data-uid="${best.uid}" title="直接選擇此玩家排名第一的場次">選最佳</button>
+                </div>
+              </div>
+              ${subRows}
+            </div>`;
+        })
+        .join("") + (groups.length > 120 ? `<div class="cmp-modal-more">共 ${groups.length} 位玩家，僅顯示前 120 位，請輸入關鍵字縮小範圍。</div>` : "");
+
+      listEl.querySelectorAll(".cmp-group-head").forEach((head) => {
+        head.addEventListener("click", (ev) => {
+          if (ev.target.closest(".cmp-pick-best-btn")) return;
+          const k = head.dataset.gkey;
+          if (cmpExpandedGroups.has(k)) cmpExpandedGroups.delete(k);
+          else cmpExpandedGroups.add(k);
+          renderCompareModal();
+        });
+      });
+      listEl.querySelectorAll("[data-uid]").forEach((btn) => {
+        btn.addEventListener("click", () => selectCompareEntry(btn.dataset.uid));
+      });
+    } else {
+      const cap = 150;
+      listEl.innerHTML = filtered
+        .slice(0, cap)
+        .map(
+          (e, idx) => `
+          <button type="button" class="cmp-pick-row ${e.uid === curUid ? "is-selected" : ""}" data-uid="${e.uid}">
+            <div class="cmp-pick-main">
+              <span class="cmp-flat-rank">#${idx + 1}</span>
+              <span class="hub-dot" style="background:${e.d.color}"></span>
+              <strong class="cmp-pick-name" style="color:${e.d.color}">${e.d.player}</strong>
+              <span class="cmp-pick-spec">${e.d.classZh}</span>
+              ${badgeHtml(e.uid)}
+            </div>
+            <div class="cmp-pick-meta">
+              <span>${cmpRunLabel(e.run)}</span>
+              <span>${e.run.date.slice(5, 16)}</span>
+              ${e.d.ilvl ? `<span>${e.d.ilvl}裝</span>` : ""}
+              <strong class="cmp-pick-metric">${cmpMetricText(e)}</strong>
+            </div>
+          </button>`
+        )
+        .join("") + (filtered.length > cap ? `<div class="cmp-modal-more">共 ${filtered.length} 筆紀錄，僅顯示前 ${cap} 筆，請輸入關鍵字或篩選條件縮小範圍。</div>` : "");
+
+      listEl.querySelectorAll("[data-uid]").forEach((btn) => {
+        btn.addEventListener("click", () => selectCompareEntry(btn.dataset.uid));
+      });
+    }
   }
 
   function initCompare() {
     const roleWrap = document.getElementById("cmp-role-tabs");
-    const filterWrap = document.getElementById("cmp-spec-filters");
-    const selA = document.getElementById("cmp-select-a");
-    const selB = document.getElementById("cmp-select-b");
-    const swapBtn = document.getElementById("cmp-swap-btn");
-    if (!filterWrap || !selA || !selB) return;
+
+    function pickDefaults() {
+      const roleList = getRoleEntries();
+      if (!roleList.length) return;
+      const validA = roleList.some((x) => x.uid === cmpUidA);
+      const validB = roleList.some((x) => x.uid === cmpUidB);
+      if (validA && validB) return;
+
+      // Prefer a spec with >= 2 entries (prefer Frost DK 251 in DPS if available, else most common spec)
+      const specMap = new Map();
+      roleList.forEach((e) => {
+        if (!specMap.has(e.d.specId)) specMap.set(e.d.specId, []);
+        specMap.get(e.d.specId).push(e);
+      });
+      let pool = roleList;
+      if (cmpRoleTab === "dps" && (specMap.get("251") || []).length >= 2) {
+        pool = specMap.get("251");
+      } else {
+        const topSpec = Array.from(specMap.values()).filter((arr) => arr.length >= 2).sort((a, b) => b.length - a.length)[0];
+        if (topSpec) pool = topSpec;
+      }
+      const sorted = [...pool].sort((a, b) => cmpMainMetric(b) - cmpMainMetric(a));
+      cmpUidA = sorted[0].uid;
+      const diffPlayer = sorted.find((x) => x.d.player !== sorted[0].d.player);
+      cmpUidB = (diffPlayer || sorted[sorted.length > 1 ? 1 : 0]).uid;
+    }
 
     function renderCmpRoleTabs() {
       if (!roleWrap) return;
@@ -1118,77 +1510,18 @@
       roleWrap.querySelectorAll("button").forEach((btn) => {
         btn.addEventListener("click", () => {
           cmpRoleTab = btn.dataset.cr;
-          cmpSpecFilter = "ALL";
+          cmpUidA = null;
+          cmpUidB = null;
           cmpDiagTarget = "AUTO";
           renderCmpRoleTabs();
-          renderFilterPills();
-          populateSelects(true);
+          pickDefaults();
           renderCompare();
         });
       });
-    }
-
-    function renderFilterPills() {
-      const roleList = getRoleEntries();
-      const specMap = new Map();
-      roleList.forEach((e) => {
-        const sp = e.d.specId;
-        if (!specMap.has(sp)) specMap.set(sp, { specId: sp, classZh: e.d.classZh, color: e.d.color, count: 0 });
-        specMap.get(sp).count++;
-      });
-      const multiSpecs = Array.from(specMap.values())
-        .filter((s) => s.count >= 2)
-        .sort((a, b) => b.count - a.count);
-
-      if (cmpRoleTab === "dps" && cmpSpecFilter === "ALL" && !cmpUidA && multiSpecs.some((s) => s.specId === "251")) {
-        cmpSpecFilter = "251";
-      }
-
-      const pills = [
-        `<button type="button" class="cmp-filter-pill ${cmpSpecFilter === "ALL" ? "active" : ""}" data-sp="ALL">全部 (${roleList.length})</button>`,
-        ...multiSpecs.map(
-          (s) =>
-            `<button type="button" class="cmp-filter-pill ${cmpSpecFilter === s.specId ? "active" : ""}" data-sp="${s.specId}" style="--pill-col:${s.color}"><span class="hub-dot" style="background:${s.color}"></span>${s.classZh} (${s.count})</button>`
-        ),
-      ];
-      filterWrap.innerHTML = pills.join("");
-      filterWrap.querySelectorAll("button").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          cmpSpecFilter = btn.dataset.sp;
-          cmpDiagTarget = "AUTO";
-          populateSelects(true);
-          renderFilterPills();
-          renderCompare();
-        });
-      });
-    }
-
-    function populateSelects(resetSelection = false) {
-      const sortMetric = (e) => (cmpRoleTab === "heal" ? e.d.hps : e.d.overallDps);
-      const list = getFilteredEntries().sort((a, b) => sortMetric(b) - sortMetric(a));
-      if (!list.length) return;
-      if (resetSelection || !list.some((x) => x.uid === cmpUidA)) {
-        cmpUidA = list[0].uid;
-      }
-      if (resetSelection || !list.some((x) => x.uid === cmpUidB)) {
-        cmpUidB = list[list.length > 1 ? list.length - 1 : 0].uid;
-      }
-      const metricTag = (e) => (cmpRoleTab === "heal" ? `${fmtK(e.d.hps)} HPS` : `${fmtK(e.d.overallDps)} DPS`);
-      const opts = list
-        .map(
-          (e) =>
-            `<option value="${e.uid}">[${e.d.classZh}] ${e.d.player}${e.d.ilvl ? ` (${e.d.ilvl}裝)` : ""} · ${e.run.isRaid ? e.run.level + " " : "+" + e.run.level + " "}${e.run.dungeon}${e.run.uncompleted ? " [未通關]" : isOvertime(e.run) ? " [超時]" : ""} · ${e.run.date.slice(5, 16)} (${metricTag(e)})</option>`
-        )
-        .join("");
-      selA.innerHTML = opts;
-      selB.innerHTML = opts;
-      selA.value = cmpUidA;
-      selB.value = cmpUidB;
     }
 
     renderCmpRoleTabs();
-    renderFilterPills();
-    populateSelects(true);
+    pickDefaults();
     renderCompare();
   }
 
@@ -1533,22 +1866,43 @@
       })
       .join("");
 
+    renderQuickMatch();
+
     body.innerHTML = `
       <div class="cmp-vs-header">
         <div class="cmp-vs-card" style="--side-col:${colA}">
-          <div class="cmp-vs-badge">玩家 A（藍）</div>
-          <div class="cmp-vs-name" style="color:${a.color}">${a.player}</div>
+          <div class="cmp-vs-card-top">
+            <div class="cmp-vs-badge">玩家 A（藍 · 基準）</div>
+            <button type="button" class="cmp-change-btn" data-pick="A">🔍 更換玩家 A</button>
+          </div>
+          <div class="cmp-vs-name-row">
+            <div class="cmp-vs-name" style="color:${a.color}">${a.player}</div>
+            <div class="cmp-vs-metric" style="color:${colA}">${cmpMetricText(entA)}</div>
+          </div>
           <div class="cmp-vs-meta">${a.classZh} · ${a.heroTalent}${a.ilvl ? ` · 裝等 ${a.ilvl}` : ""}</div>
-          <div class="cmp-vs-run">+${entA.run.level} ${entA.run.dungeon}${entA.run.uncompleted ? " [未通關]" : ""}（${entA.run.clearTime}）· ${entA.run.date}</div>
-          <button type="button" class="cmp-jump-btn" data-run="${entA.runId}" data-dps="${entA.dpsKey}">進此場拆解 ↗</button>
+          <div class="cmp-vs-run">${cmpRunLabel(entA.run)}（${entA.run.clearTime}）· ${entA.run.date}</div>
+          <div class="cmp-vs-footer">
+            <button type="button" class="cmp-jump-btn" data-run="${entA.runId}" data-dps="${entA.dpsKey}">進此場拆解 ↗</button>
+          </div>
         </div>
-        <div class="cmp-vs-divider">VS</div>
+        <div class="cmp-vs-center">
+          <div class="cmp-vs-divider">VS</div>
+          <button type="button" id="cmp-swap-btn" class="cmp-swap-btn" title="對調 A 與 B">⇄ 對調</button>
+        </div>
         <div class="cmp-vs-card" style="--side-col:${colB}">
-          <div class="cmp-vs-badge">玩家 B（橘）</div>
-          <div class="cmp-vs-name" style="color:${b.color}">${b.player}</div>
+          <div class="cmp-vs-card-top">
+            <div class="cmp-vs-badge">玩家 B（橘 · 對照）</div>
+            <button type="button" class="cmp-change-btn" data-pick="B">🔍 更換玩家 B</button>
+          </div>
+          <div class="cmp-vs-name-row">
+            <div class="cmp-vs-name" style="color:${b.color}">${b.player}</div>
+            <div class="cmp-vs-metric" style="color:${colB}">${cmpMetricText(entB)}</div>
+          </div>
           <div class="cmp-vs-meta">${b.classZh} · ${b.heroTalent}${b.ilvl ? ` · 裝等 ${b.ilvl}` : ""}</div>
-          <div class="cmp-vs-run">+${entB.run.level} ${entB.run.dungeon}${entB.run.uncompleted ? " [未通關]" : ""}（${entB.run.clearTime}）· ${entB.run.date}</div>
-          <button type="button" class="cmp-jump-btn" data-run="${entB.runId}" data-dps="${entB.dpsKey}">進此場拆解 ↗</button>
+          <div class="cmp-vs-run">${cmpRunLabel(entB.run)}（${entB.run.clearTime}）· ${entB.run.date}</div>
+          <div class="cmp-vs-footer">
+            <button type="button" class="cmp-jump-btn" data-run="${entB.runId}" data-dps="${entB.dpsKey}">進此場拆解 ↗</button>
+          </div>
         </div>
       </div>
 
@@ -1616,6 +1970,19 @@
         </div>
       </div>`;
 
+    body.querySelectorAll(".cmp-change-btn").forEach((btn) => {
+      btn.addEventListener("click", () => openCompareModal(btn.dataset.pick));
+    });
+    const swapBtn = document.getElementById("cmp-swap-btn");
+    if (swapBtn) {
+      swapBtn.addEventListener("click", () => {
+        const tmp = cmpUidA;
+        cmpUidA = cmpUidB;
+        cmpUidB = tmp;
+        cmpDiagTarget = "AUTO";
+        renderCompare();
+      });
+    }
     body.querySelectorAll(".cmp-jump-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         history.replaceState(null, "", `#run=${btn.dataset.run}&dps=${btn.dataset.dps}`);
@@ -1646,28 +2013,63 @@
   function bindCompareOnce() {
     if (cmpInitialized) return;
     cmpInitialized = true;
-    const selA = document.getElementById("cmp-select-a");
-    const selB = document.getElementById("cmp-select-b");
-    const swapBtn = document.getElementById("cmp-swap-btn");
-    if (!selA || !selB || !swapBtn) return;
-    selA.addEventListener("change", () => {
-      cmpUidA = selA.value;
-      cmpDiagTarget = "AUTO";
-      renderCompare();
+    const modal = document.getElementById("cmp-picker-modal");
+    const closeBtn = document.getElementById("cmp-modal-close");
+    const searchInput = document.getElementById("cmp-modal-search");
+    const clearBtn = document.getElementById("cmp-modal-search-clear");
+    const specSel = document.getElementById("cmp-modal-spec");
+    const dungSel = document.getElementById("cmp-modal-dungeon");
+    const sortSel = document.getElementById("cmp-modal-sort");
+
+    if (closeBtn) closeBtn.addEventListener("click", closeCompareModal);
+    if (modal) {
+      modal.addEventListener("click", (e) => {
+        if (e.target === modal) closeCompareModal();
+      });
+    }
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && cmpModalSide) closeCompareModal();
     });
-    selB.addEventListener("change", () => {
-      cmpUidB = selB.value;
-      cmpDiagTarget = "AUTO";
-      renderCompare();
-    });
-    swapBtn.addEventListener("click", () => {
-      const tmp = cmpUidA;
-      cmpUidA = cmpUidB;
-      cmpUidB = tmp;
-      cmpDiagTarget = "AUTO";
-      selA.value = cmpUidA;
-      selB.value = cmpUidB;
-      renderCompare();
+    if (searchInput) {
+      searchInput.addEventListener("input", () => {
+        cmpModalQuery = searchInput.value;
+        renderCompareModal();
+      });
+    }
+    if (clearBtn) {
+      clearBtn.addEventListener("click", () => {
+        cmpModalQuery = "";
+        if (searchInput) {
+          searchInput.value = "";
+          searchInput.focus();
+        }
+        renderCompareModal();
+      });
+    }
+    if (specSel) {
+      specSel.addEventListener("change", () => {
+        cmpModalSpec = specSel.value;
+        renderCompareModal();
+      });
+    }
+    if (dungSel) {
+      dungSel.addEventListener("change", () => {
+        cmpModalDungeon = dungSel.value;
+        renderCompareModal();
+      });
+    }
+    if (sortSel) {
+      sortSel.addEventListener("change", () => {
+        cmpModalSort = sortSel.value;
+        renderCompareModal();
+      });
+    }
+    document.querySelectorAll("#cmp-modal-view-toggle button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        cmpModalView = btn.dataset.view;
+        document.querySelectorAll("#cmp-modal-view-toggle button").forEach((b) => b.classList.toggle("active", b === btn));
+        renderCompareModal();
+      });
     });
   }
 

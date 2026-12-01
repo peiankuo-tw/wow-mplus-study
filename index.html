@@ -195,26 +195,12 @@
         </div>
 
         <div class="cmp-controls panel">
-          <div class="cmp-filter-row">
-            <span class="cmp-filter-label">職責分類：</span>
-            <div class="role-cat-tabs" id="cmp-role-tabs" style="margin-bottom:0"></div>
-          </div>
-
-          <div class="cmp-filter-row">
-            <span class="cmp-filter-label">同專精快速篩選：</span>
-            <div class="cmp-spec-filters" id="cmp-spec-filters"></div>
-          </div>
-
-          <div class="cmp-picker-row">
-            <div class="cmp-picker-box">
-              <label for="cmp-select-a" class="cmp-picker-label">玩家 A（基準）</label>
-              <select id="cmp-select-a" class="cmp-select"></select>
+          <div class="cmp-controls-top">
+            <div class="cmp-filter-row">
+              <span class="cmp-filter-label">職責分類：</span>
+              <div class="role-cat-tabs" id="cmp-role-tabs" style="margin-bottom:0"></div>
             </div>
-            <button type="button" id="cmp-swap-btn" class="cmp-swap-btn" title="對調 A 與 B">⇄</button>
-            <div class="cmp-picker-box">
-              <label for="cmp-select-b" class="cmp-picker-label">玩家 B（對照）</label>
-              <select id="cmp-select-b" class="cmp-select"></select>
-            </div>
+            <div class="cmp-quick-match" id="cmp-quick-match"></div>
           </div>
         </div>
 
@@ -244,6 +230,45 @@
       </div>
     </div>
   </footer>
+
+  <!-- Compare Player Picker Modal -->
+  <div class="cmp-modal-backdrop" id="cmp-picker-modal" aria-hidden="true">
+    <div class="cmp-modal" role="dialog" aria-modal="true" aria-labelledby="cmp-modal-title">
+      <div class="cmp-modal-header">
+        <div>
+          <h3 id="cmp-modal-title">選擇玩家</h3>
+          <div class="cmp-modal-sub" id="cmp-modal-sub"></div>
+        </div>
+        <button type="button" class="cmp-modal-close" id="cmp-modal-close" aria-label="關閉">✕</button>
+      </div>
+
+      <div class="cmp-modal-context" id="cmp-modal-context"></div>
+
+      <div class="cmp-modal-toolbar">
+        <div class="cmp-search-wrap">
+          <span class="cmp-search-icon">🔍</span>
+          <input type="text" id="cmp-modal-search" class="cmp-search-input" placeholder="搜尋玩家名稱、專精、英雄天賦、副本／王名或日期…" autocomplete="off" />
+          <button type="button" id="cmp-modal-search-clear" class="cmp-search-clear" title="清除搜尋">✕</button>
+        </div>
+        <div class="cmp-modal-filters">
+          <select id="cmp-modal-spec" class="cmp-mini-select" title="依專精篩選"></select>
+          <select id="cmp-modal-dungeon" class="cmp-mini-select" title="依副本或團本王篩選"></select>
+          <select id="cmp-modal-sort" class="cmp-mini-select" title="排序方式">
+            <option value="metric">排序：最高 DPS / HPS</option>
+            <option value="date">排序：最新日期</option>
+            <option value="level">排序：最高層數</option>
+            <option value="ilvl">排序：最高裝等</option>
+          </select>
+          <div class="pill-toggle" id="cmp-modal-view-toggle">
+            <button type="button" data-view="grouped" class="active">依玩家分組</button>
+            <button type="button" data-view="flat">全部排行</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="cmp-modal-list" id="cmp-modal-list"></div>
+    </div>
+  </div>
 
   <script src="data/runs-db.js"></script>
   <script src="data/raid-db.js"></script>
